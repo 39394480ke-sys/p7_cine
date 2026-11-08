@@ -20,3 +20,13 @@ pip install -e ".[computer]"
 python scripts/check_model.py                     # Mac
 scripts/pi_run.sh python scripts/check_model.py   # 树莓派
 ```
+
+## 运行（阶段 2：树莓派仿真）
+
+```bash
+scripts/sync.sh                    # 代码同步到树莓派
+scripts/pi_service.sh start sim    # 树莓派后台启动服务，端口 8000
+python scripts/pi_probe.py --traj  # Mac 上连过去试：遥控三种模式、轨迹暂停继续、失能
+scripts/pi_service.sh log          # 看树莓派日志
+scripts/pi_service.sh stop
+```

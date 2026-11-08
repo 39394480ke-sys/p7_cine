@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 source scripts/pi.env
 GROUP="${1:-pi}"   # pass "base" to install without the pi group
 EXTRA='[pi]'; [ "$GROUP" = base ] && EXTRA=''
-ssh -o ExitOnForwardFailure=yes -R "$MAC_PROXY_PORT:127.0.0.1:$MAC_PROXY_PORT" "$PI_HOST" bash -s <<REMOTE
+# If the port is already forwarded (e.g. an open "ssh -R" window), that tunnel is used instead.
+ssh -o ExitOnForwardFailure=no -R "$MAC_PROXY_PORT:127.0.0.1:$MAC_PROXY_PORT" "$PI_HOST" bash -s <<REMOTE
 set -euo pipefail
 export https_proxy=http://127.0.0.1:$MAC_PROXY_PORT http_proxy=http://127.0.0.1:$MAC_PROXY_PORT
 cd $PI_DIR

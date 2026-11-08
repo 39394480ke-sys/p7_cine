@@ -1,0 +1,304 @@
+"""Raspberry Pi network service (FastAPI).
+
+- /ws/control?client_id=…  commands and replies (CommandResult), plus RobotStatus 30 times a second
+- /ws/teleop?client_id=…   TeleopCmd, kept apart so it never waits behind a command
+- /api/…                   the main storage: robot config, cameras, projects, key poses
+
+The executor owns the arm; this layer only routes messages and reads/writes the library.
+Messages on /ws/control from the Pi are RobotStatus (has "state") or CommandResult (has "request_id").
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import uuid
+from collections import OrderedDict
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
+from pydantic import ValidationError
+
+from pi.executor import Executor, Rejected
+from shared.contracts import (
+    CameraProfile,
+    Command,
+    CommandResult,
+    CommandType,
+    ErrorCode,
+    KeyPose,
+    Project,
+    RobotConfig,
+    TeleopCmd,
+)
+from shared.library import Store
+
+DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "pi"
+STATUS_HZ = 30
+SEND_TIMEOUT = 0.5  # s, a page that cannot take a status message in time misses it
+SEEN_REQUESTS = 1000  # replies kept for repeated request_ids
+
+log = logging.getLogger("service")
+
+
+class Conn:
+    """One WebSocket; sends are serialised so status pushes and replies never interleave."""
+
+    def __init__(self, ws: WebSocket):
+        self.ws = ws
+        self.lock = asyncio.Lock()
+
+    async def send(self, text: str) -> None:
+        async with self.lock:
+            await asyncio.wait_for(self.ws.send_text(text), SEND_TIMEOUT)
+
+
+def create_app(driver_name: str) -> FastAPI:
+    store = Store(DATA_DIR)
+    config = store.robot_config()
+    if driver_name == "real" and not config.calibrated:
+        raise SystemExit("机械臂配置还没在真机上标定（calibrated=false），只能用 --driver sim")
+    executor = Executor(driver_name, config, store.camera(store.active_camera_name()))
+
+    control: dict[str, Conn] = {}  # client_id -> current control connection
+    teleop: dict[str, WebSocket] = {}  # client_id -> current teleop connection
+    viewers: set[Conn] = set()  # every open control connection gets the status
+    replies: OrderedDict[str, CommandResult] = OrderedDict()
+
+    async def push_status() -> None:
+        while True:
+            await asyncio.sleep(1.0 / STATUS_HZ)
+            if not viewers:
+                continue
+            text = executor.status().model_dump_json()
+            results = await asyncio.gather(*(c.send(text) for c in list(viewers)), return_exceptions=True)
+            for c, r in zip(list(viewers), results):
+                if isinstance(r, Exception) and not isinstance(r, asyncio.TimeoutError):
+                    viewers.discard(c)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        executor.start()
+        task = asyncio.create_task(push_status())
+        log.info("树莓派服务已启动，驱动 %s，数据目录 %s", driver_name, DATA_DIR)
+        yield
+        task.cancel()
+        executor.stop()
+
+    app = FastAPI(title="reBot_cine Pi", lifespan=lifespan)
+
+    # ── control channel ─────────────────────────────────────────────────
+
+    def run_command(client_id: str, text: str) -> CommandResult:
+        try:
+            cmd = Command.model_validate_json(text)
+        except ValidationError as e:
+            try:
+                rid = str(json.loads(text).get("request_id", ""))
+            except Exception:
+                rid = ""
+            return CommandResult(request_id=rid, ok=False, message=f"命令格式不对：{e.errors()[0]['msg']}")
+        if cmd.request_id in replies:
+            return replies[cmd.request_id]
+        result = dispatch(client_id, cmd)
+        replies[cmd.request_id] = result
+        while len(replies) > SEEN_REQUESTS:
+            replies.popitem(last=False)
+        return result
+
+    def dispatch(client_id: str, cmd: Command) -> CommandResult:
+        def fail(code, message):
+            return CommandResult(request_id=cmd.request_id, ok=False, error_code=code, message=message)
+
+        try:
+            if cmd.type == CommandType.SET_CAMERA:
+                try:
+                    profile = store.camera(cmd.payload.name)
+                except (KeyError, ValueError):
+                    return fail(ErrorCode.UNKNOWN_CAMERA, f"相机库里没有 {cmd.payload.name}")
+                executor.set_camera(client_id, profile)
+                store.set_active_camera(profile.name)
+                return CommandResult(request_id=cmd.request_id, ok=True)
+            if cmd.type == CommandType.SAVE_KEYPOSE:
+                q, pose, camera = executor.keypose_snapshot(client_id)
+                kp = KeyPose(id=str(uuid.uuid4()), name=cmd.payload.name, q=q, pose=pose, camera=camera)
+                store.save_keypose(kp)
+                return CommandResult(request_id=cmd.request_id, ok=True, data={"id": kp.id})
+            if cmd.type == CommandType.CALIBRATE_PAYLOAD:
+                executor.check_owner(client_id)
+                if cmd.payload.name != store.active_camera_name():
+                    return fail(ErrorCode.UNKNOWN_CAMERA, f"{cmd.payload.name} 不是当前挂载的相机")
+            return executor.handle(client_id, cmd)
+        except Rejected as r:
+            return fail(r.code, r.message)
+
+    @app.websocket("/ws/control")
+    async def control_ws(ws: WebSocket, client_id: str):
+        await ws.accept()
+        conn = Conn(ws)
+        control[client_id] = conn  # a newer connection of the same client takes over
+        viewers.add(conn)
+        executor.client_connected(client_id)
+        log.info("控制通道连上：%s", client_id)
+        try:
+            while True:
+                text = await ws.receive_text()
+                if control.get(client_id) is not conn:
+                    rid = ""
+                    with contextlib.suppress(Exception):
+                        rid = str(json.loads(text).get("request_id", ""))
+                    result = CommandResult(request_id=rid, ok=False, error_code=ErrorCode.NOT_OWNER,
+                                           message="同一身份的新页面已经接管，这个页面只能查看")
+                else:
+                    result = await run_in_threadpool(run_command, client_id, text)
+                await conn.send(result.model_dump_json())
+        except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError):
+            pass
+        finally:
+            viewers.discard(conn)
+            if control.get(client_id) is conn:  # a late close of a replaced connection is ignored
+                del control[client_id]
+                executor.client_disconnected(client_id)
+                log.info("控制通道断开：%s", client_id)
+
+    # ── teleop channel ──────────────────────────────────────────────────
+
+    @app.websocket("/ws/teleop")
+    async def teleop_ws(ws: WebSocket, client_id: str):
+        await ws.accept()
+        teleop[client_id] = ws
+        last_seq: int | None = None  # per connection: a reloaded page starts counting again
+        try:
+            while True:
+                text = await ws.receive_text()
+                if teleop.get(client_id) is not ws:
+                    continue
+                try:
+                    cmd = TeleopCmd.model_validate_json(text)
+                except ValidationError:
+                    continue
+                if last_seq is not None and cmd.seq <= last_seq:
+                    continue
+                last_seq = cmd.seq
+                executor.teleop(client_id, cmd)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            if teleop.get(client_id) is ws:
+                del teleop[client_id]
+
+    # ── storage API ─────────────────────────────────────────────────────
+
+    def conflict(r: Rejected) -> HTTPException:
+        return HTTPException(409, {"code": r.code, "message": r.message})
+
+    @app.get("/api/robot_config")
+    def get_robot_config() -> RobotConfig:
+        return store.robot_config()
+
+    @app.put("/api/robot_config")
+    def put_robot_config(config: RobotConfig) -> RobotConfig:
+        new = config.model_copy(update={"version": store.robot_config().version + 1})
+        try:
+            executor.update_config(config=new)
+        except Rejected as r:
+            raise conflict(r)
+        except Exception as e:
+            raise HTTPException(400, f"配置不能用：{e}")
+        return store.save_robot_config(new, bump=False)
+
+    @app.get("/api/cameras")
+    def get_cameras() -> list[CameraProfile]:
+        return store.cameras()
+
+    @app.get("/api/cameras/{name}")
+    def get_camera(name: str) -> CameraProfile:
+        return _get(store.camera, name)
+
+    @app.put("/api/cameras/{name}")
+    def put_camera(name: str, profile: CameraProfile) -> CameraProfile:
+        if profile.name != name:
+            raise HTTPException(400, "名字和地址不一致")
+        try:
+            old = store.camera(name).version
+        except KeyError:
+            old = 0
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        new = profile.model_copy(update={"version": old + 1})
+        if name == store.active_camera_name():
+            try:
+                executor.update_config(camera=new)
+            except Rejected as r:
+                raise conflict(r)
+        return store.save_camera(new, bump=False)
+
+    @app.delete("/api/cameras/{name}")
+    def delete_camera(name: str) -> None:
+        try:
+            store.delete_camera(name)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+
+    @app.get("/api/projects")
+    def get_projects() -> list[Project]:
+        return store.projects()
+
+    @app.get("/api/projects/{project_id}")
+    def get_project(project_id: str) -> Project:
+        return _get(store.project, project_id)
+
+    @app.put("/api/projects/{project_id}")
+    def put_project(project_id: str, project: Project) -> Project:
+        """The later updated_at wins; the copy that was kept is returned."""
+        if project.id != project_id:
+            raise HTTPException(400, "id 和地址不一致")
+        with contextlib.suppress(KeyError):
+            stored = store.project(project_id)
+            if stored.updated_at > project.updated_at:
+                return stored
+        return _call(store.save_project, project)
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str) -> None:
+        _call(store.delete_project, project_id)
+
+    @app.get("/api/keyposes")
+    def get_keyposes() -> list[KeyPose]:
+        return store.keyposes()
+
+    @app.get("/api/keyposes/{keypose_id}")
+    def get_keypose(keypose_id: str) -> KeyPose:
+        return _get(store.keypose, keypose_id)
+
+    @app.put("/api/keyposes/{keypose_id}")
+    def put_keypose(keypose_id: str, keypose: KeyPose = Body()) -> KeyPose:
+        """Used for renaming: send the key pose back with the new name."""
+        if keypose.id != keypose_id:
+            raise HTTPException(400, "id 和地址不一致")
+        return _call(store.save_keypose, keypose)
+
+    @app.delete("/api/keyposes/{keypose_id}")
+    def delete_keypose(keypose_id: str) -> None:
+        _call(store.delete_keypose, keypose_id)
+
+    return app
+
+
+def _get(fn, key):
+    try:
+        return fn(key)
+    except KeyError:
+        raise HTTPException(404, f"没有 {key}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _call(fn, arg):
+    try:
+        return fn(arg)
+    except ValueError as e:
+        raise HTTPException(400, str(e))

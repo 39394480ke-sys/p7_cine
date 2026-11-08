@@ -22,8 +22,8 @@
 
 一步一步开发，每个阶段由用户验收通过后才进入下一阶段。**只做当前阶段的内容，不提前写后面阶段的代码。**
 
-- 已完成：阶段 0（准备）、阶段 1（骨架、数据格式、运动学）
-- 下一个：阶段 2（树莓派仿真闭环），等用户说开始再做
+- 已完成：阶段 0（准备）、阶段 1（骨架、数据格式、运动学）、阶段 2（树莓派仿真闭环）
+- 下一个：阶段 3（最小网页 + 三维预览 + 遥控），等用户说开始再做
 
 ## 两台机器
 
@@ -42,4 +42,6 @@ python scripts/check_model.py      # 基准点、逆解、重力力矩自检
 scripts/sync.sh                    # 把代码同步到树莓派（rsync --delete，不碰 data/）
 scripts/pi_env.sh                  # 在树莓派上建好或更新 cine 环境（下载经 Mac 的代理）
 scripts/pi_run.sh python scripts/check_model.py   # 在树莓派上运行一条命令
+scripts/pi_service.sh start sim   # 在树莓派后台启动服务（stop / status / log）
+python scripts/pi_probe.py --traj # 从 Mac 连树莓派：遥控、轨迹、暂停继续、失能
 ```

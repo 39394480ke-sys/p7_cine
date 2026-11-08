@@ -1,0 +1,462 @@
+"""The executor: state machine, control ownership and the control loop.
+
+It runs its own thread at the trajectory sample rate. Every cycle it reads the driver,
+works out one JointCommand for the current state, and sends it. The service calls the
+public methods from other threads; one lock keeps them and the loop apart.
+
+The executor never reads files: the service hands it the RobotConfig and CameraProfile.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+import numpy as np
+
+from pi.driver import make_driver
+from shared.contracts import (
+    CameraProfile,
+    CameraRef,
+    Command,
+    CommandResult,
+    CommandType,
+    ErrorCode,
+    Fault,
+    JointCommand,
+    Pose,
+    RobotConfig,
+    RobotState,
+    RobotStatus,
+    TeleopCmd,
+    Trajectory,
+)
+from shared.validation import ArmModel, check_trajectory, se3_to_pose
+
+from .motion import JointMotion, Playback, brake_for_limits, scaled_limits
+from .teleop import Teleop
+
+log = logging.getLogger("executor")
+
+S = RobotState
+P2P_STATES = (S.MOVING_TO_START, S.PARKING, S.CALIBRATING)  # Ruckig point-to-point moves
+
+
+class Rejected(Exception):
+    def __init__(self, code: ErrorCode | None, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class Executor:
+    def __init__(self, driver_name: str, config: RobotConfig, camera: CameraProfile):
+        self.driver = make_driver(driver_name)
+        self.lock = threading.RLock()
+        self.state = S.DISCONNECTED
+        self.owner: str | None = None
+        self.owner_lost_at: float | None = None  # control channel of the owner is down since
+        self.fault: Fault | None = None
+        self.traj: Trajectory | None = None
+        self.playback: Playback | None = None
+        self.braking = False  # stopping a move with Ruckig, then HOLD
+        self.move_target: np.ndarray | None = None
+        self.teleop_cmd: TeleopCmd | None = None
+        self.teleop_recv = 0.0
+        self.q_meas = np.zeros(6)
+        self.hold_q = np.zeros(6)
+        self.q_cmd = np.zeros(6)
+        self.dq_cmd = np.zeros(6)
+        self.cam_se3 = None
+        self.overruns = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._apply_config(config, camera)
+
+    # ── lifecycle ───────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        try:
+            self.driver.connect()
+            self.q_meas = np.asarray(self.driver.read().q)
+            self.q_cmd = self.q_meas.copy()
+            self._set_state(S.DISABLED)
+        except Exception as e:  # stays DISCONNECTED
+            log.error("驱动连接失败：%s", e)
+        self._thread = threading.Thread(target=self._run, name="executor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=1.0)
+        self.driver.close()
+
+    # ── called by the service ───────────────────────────────────────────
+
+    def status(self) -> RobotStatus:
+        with self.lock:
+            playing = self.state in (S.RUNNING, S.PAUSED) and self.playback is not None
+            return RobotStatus(
+                state=self.state,
+                is_sim=self.driver.is_sim,
+                q=self.q_meas.tolist(),
+                q_cmd=self.q_cmd.tolist(),
+                camera_pose=se3_to_pose(self.cam_se3) if self.cam_se3 is not None else self._zero_pose(),
+                owner=self.owner,
+                traj_id=self.traj.id if self.traj else None,
+                traj_time=self.playback.s if playing else None,
+                fault=self.fault,
+                robot_config_version=self.config.version,
+                camera=CameraRef(name=self.camera.name, version=self.camera.version),
+            )
+
+    def handle(self, client_id: str, cmd: Command) -> CommandResult:
+        """Commands that only touch the executor (not set_camera / save_keypose)."""
+        with self.lock:
+            try:
+                message = self._handle(client_id, cmd)
+                return CommandResult(request_id=cmd.request_id, ok=True, message=message or "")
+            except Rejected as r:
+                return CommandResult(request_id=cmd.request_id, ok=False, error_code=r.code, message=r.message)
+
+    def set_camera(self, client_id: str, camera: CameraProfile) -> None:
+        """set_camera command. Raises Rejected."""
+        with self.lock:
+            self._need_owner(client_id)
+            self._need_state(S.DISABLED, S.HOLD)
+            self._apply_config(self.config, camera)
+            log.info("相机切换为 %s v%d", camera.name, camera.version)
+
+    def update_config(self, config: RobotConfig | None = None, camera: CameraProfile | None = None) -> None:
+        """New config or a new version of the mounted camera, from the storage API. Raises Rejected."""
+        with self.lock:
+            self._need_state(S.DISABLED, S.HOLD, S.DISCONNECTED)
+            self._apply_config(config or self.config, camera or self.camera)
+
+    def keypose_snapshot(self, client_id: str) -> tuple[list[float], Pose, CameraRef]:
+        """save_keypose: measured joints and camera pose. Raises Rejected."""
+        with self.lock:
+            self._need_owner(client_id)
+            self._need_state(S.HOLD, S.GRAVITY_COMP)
+            return (self.q_meas.tolist(), se3_to_pose(self.cam_se3),
+                    CameraRef(name=self.camera.name, version=self.camera.version))
+
+    def check_owner(self, client_id: str) -> None:
+        with self.lock:
+            self._need_owner(client_id)
+
+    def teleop(self, client_id: str, cmd: TeleopCmd) -> None:
+        """Latest teleop message (already filtered by seq). Dropped unless it may be used."""
+        with self.lock:
+            if client_id != self.owner or self.owner_lost_at is not None:
+                return
+            if self.state == S.HOLD and cmd.deadman:
+                self._set_state(S.TELEOP)
+                self.motion.reset(self.hold_q)
+                self.motion.set_limits(*scaled_limits(self.config, self.config.teleop_v_scale))
+                self.teleop_ctl.begin(self.hold_q)
+            if self.state == S.TELEOP:
+                self.teleop_cmd = cmd
+                self.teleop_recv = time.monotonic()
+
+    def client_connected(self, client_id: str) -> None:
+        with self.lock:
+            if client_id == self.owner:
+                self.owner_lost_at = None
+
+    def client_disconnected(self, client_id: str) -> None:
+        with self.lock:
+            if client_id == self.owner and self.owner_lost_at is None:
+                self.owner_lost_at = time.monotonic()
+                log.warning("控制权持有者断线")
+
+    # ── commands ────────────────────────────────────────────────────────
+
+    def _handle(self, client_id: str, cmd: Command) -> str | None:
+        t = cmd.type
+        if t == CommandType.ACQUIRE_CONTROL:
+            if self.owner not in (None, client_id):
+                raise Rejected(ErrorCode.NOT_OWNER, "控制权在另一个网页")
+            self.owner, self.owner_lost_at = client_id, None
+            return None
+        self._need_owner(client_id)
+
+        if t == CommandType.RELEASE_CONTROL:
+            self.owner = None
+            self.teleop_cmd = None
+        elif t == CommandType.ENABLE:
+            self._need_state(S.DISABLED)
+            self.driver.enable()
+            self._hold(self.q_meas)
+        elif t == CommandType.DISABLE:
+            self._need_state(S.HOLD)
+            self._start_move(S.PARKING, self.config.parking_q)
+        elif t == CommandType.GRAVITY_COMP_ON:
+            self._need_state(S.HOLD)
+            if not self.camera.is_calibrated():
+                raise Rejected(ErrorCode.CAMERA_NOT_CALIBRATED, f"相机 {self.camera.name} 还没做负载校准")
+            self._set_state(S.GRAVITY_COMP)
+        elif t == CommandType.GRAVITY_COMP_OFF:
+            self._need_state(S.GRAVITY_COMP)
+            self._hold(self.q_meas)
+        elif t == CommandType.UPLOAD:
+            self._need_state(S.HOLD)
+            v = check_trajectory(cmd.payload, self.config, self.camera, self.check_arm)
+            if v:
+                raise Rejected(v.code, v.message)
+            self.traj = cmd.payload
+            return f"轨迹 {self.traj.id} 复核通过，{len(self.traj.q)} 个采样点"
+        elif t == CommandType.START:
+            return self._start()
+        elif t == CommandType.PAUSE:
+            if self.state == S.RUNNING:
+                self._set_state(S.PAUSED)
+                self.playback.ramp_to(0.0, self.config)
+            elif self.state in P2P_STATES:
+                self.braking = True
+            else:
+                raise self._bad_state()
+        elif t == CommandType.RESUME:
+            self._need_state(S.PAUSED)
+            if self.braking:
+                raise Rejected(ErrorCode.BAD_STATE, "正在停下，停稳后回到原地保持，不能继续")
+            self._set_state(S.RUNNING)
+            self.playback.ramp_to(1.0, self.config)
+        elif t == CommandType.ABORT:
+            self._need_state(S.PAUSED, S.CALIBRATING)
+            self._abort_playback()
+        elif t == CommandType.ACK_FAULT:
+            self._need_state(S.FAULT)
+            self.fault = None
+            self._hold(self.q_meas)  # the sim never loses motor power
+        elif t == CommandType.CALIBRATE_PAYLOAD:
+            raise Rejected(None, "负载校准在阶段 4 做，现在还不能用")
+        else:
+            raise Rejected(None, f"{t} 由网络服务处理")
+        return None
+
+    def _start(self) -> str | None:
+        self._need_state(S.HOLD)
+        if self.traj is None:
+            raise Rejected(ErrorCode.UNKNOWN_TRAJ, "还没有上传轨迹")
+        cam = self.traj.camera
+        if (self.traj.robot_config_version != self.config.version
+                or cam.name != self.camera.name or cam.version != self.camera.version):
+            raise Rejected(ErrorCode.VERSION_MISMATCH, "配置或相机已经变了，请重新编排、上传")
+        q0 = np.asarray(self.traj.q[0])
+        if np.max(np.abs(self.q_meas - q0)) <= self.config.start_tolerance:
+            self.playback = Playback(self.traj.q, self.traj.dt, self.period)
+            self._set_state(S.RUNNING)
+            return None
+        self._start_move(S.MOVING_TO_START, q0)
+        return "先低速移到起点，到达后再点开始"
+
+    def _start_move(self, state: S, target) -> None:
+        self.motion.reset(self.hold_q)
+        self.motion.set_limits(*scaled_limits(self.config, self.config.move_to_start_scale))
+        self.move_target = np.asarray(target, dtype=float)
+        self.braking = False
+        self._set_state(state)
+
+    def _abort_playback(self) -> None:
+        pb = self.playback
+        if pb is None or (pb.rate < 1e-9 and not pb.ramping()):
+            self._hold(self.q_cmd)
+            return
+        # still moving: let Ruckig brake from the current velocity, then hold
+        ddq = np.zeros(6)
+        if len(pb.history) == 3:
+            h = np.array(pb.history)
+            ddq = (h[2] - 2 * h[1] + h[0]) / self.period**2
+        self.motion.reset(self.q_cmd, self.dq_cmd, ddq)
+        self.motion.set_limits(*scaled_limits(self.config, 1.0))
+        self.braking = True
+
+    # ── control loop ────────────────────────────────────────────────────
+
+    def _run(self) -> None:
+        next_t = time.monotonic()
+        report_t, reported = next_t + 10.0, 0
+        while not self._stop.is_set():
+            if time.monotonic() > report_t:
+                if self.overruns > reported:
+                    log.warning("最近 10 s 有 %d 个控制周期没按时跑完", self.overruns - reported)
+                report_t, reported = report_t + 10.0, self.overruns
+            with self.lock:
+                try:
+                    self._cycle()
+                except Exception as e:
+                    if self.state != S.FAULT:  # log once, not every cycle
+                        log.exception("控制周期出错")
+                        self._enter_fault(ErrorCode.MOTOR_FAULT, f"执行器出错：{e}")
+            next_t += self.period
+            delay = next_t - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                self.overruns += 1
+                if delay < -0.1:
+                    next_t = time.monotonic()
+
+    def _cycle(self) -> None:
+        if self.state == S.DISCONNECTED:
+            return
+        js = self.driver.read()
+        self.q_meas = np.asarray(js.q)
+        self.cam_se3 = self.arm.camera_se3(self.q_meas, self.camera)
+        if js.errors and self.state not in (S.DISABLED, S.FAULT):
+            self._enter_fault(ErrorCode.MOTOR_FAULT, "；".join(js.errors))
+        self._watch_owner()
+
+        self.dq_cmd = np.zeros(6)
+        cmd = getattr(self, f"_cycle_{self.state.value.lower()}")()
+        if cmd is not None:
+            self.driver.send(cmd)
+
+    def _cycle_disabled(self) -> None:
+        self.q_cmd = self.q_meas.copy()
+
+    def _cycle_hold(self) -> JointCommand:
+        return self._track(self.hold_q, np.zeros(6))
+
+    def _cycle_gravity_comp(self) -> JointCommand:
+        self.q_cmd = self.q_meas.copy()
+        return JointCommand(q=None, dq=None, tau=self.arm.gravity_torque(self.q_meas, self.camera))
+
+    def _cycle_teleop(self) -> JointCommand:
+        cmd = self.teleop_cmd
+        fresh = cmd is not None and cmd.deadman and time.monotonic() - self.teleop_recv <= self.config.teleop_timeout
+        m = self.motion
+        dq, ready = self.teleop_ctl.joint_velocity(m.q, m.dq, cmd if fresh else None)
+        if ready:  # cartesian modes: the IK already limited speed and acceleration
+            q_min, q_max = np.asarray(self.config.q_min), np.asarray(self.config.q_max)
+            q = m.q + dq * self.period
+            dq = np.where((q < q_min) | (q > q_max), 0.0, dq)  # never step past a joint limit
+            m.reset(np.clip(q, q_min, q_max), dq, (dq - m.dq) / self.period)
+        else:  # joint mode: Ruckig, and brake before the joint limits
+            _, a, j = scaled_limits(self.config, self.config.teleop_v_scale)
+            dq = brake_for_limits(m.q, dq, m.dq, np.asarray(self.config.q_min), np.asarray(self.config.q_max), a, j)
+            m.step_velocity(dq)
+        if not fresh and m.stopped() and self.teleop_ctl.idle():
+            self.teleop_cmd = None
+            self._hold(m.q)
+        return self._track(m.q, m.dq)
+
+    def _cycle_moving_to_start(self) -> JointCommand:
+        return self._cycle_p2p()
+
+    def _cycle_parking(self) -> JointCommand:
+        return self._cycle_p2p()
+
+    def _cycle_calibrating(self) -> JointCommand:
+        return self._cycle_p2p()
+
+    def _cycle_p2p(self) -> JointCommand | None:
+        m = self.motion
+        if self.braking:
+            m.step_velocity(np.zeros(6))
+            if m.stopped():
+                self._hold(m.q)
+            return self._track(m.q, m.dq)
+        if m.step_to(self.move_target):
+            if self.state == S.PARKING:
+                self.driver.disable()
+                self._set_state(S.DISABLED)
+                return None
+            self._hold(self.move_target)  # MOVING_TO_START: wait for a second start
+        return self._track(m.q, m.dq)
+
+    def _cycle_running(self) -> JointCommand:
+        return self._cycle_playback()
+
+    def _cycle_paused(self) -> JointCommand:
+        return self._cycle_playback()
+
+    def _cycle_playback(self) -> JointCommand:
+        if self.braking:
+            m = self.motion
+            m.step_velocity(np.zeros(6))
+            if m.stopped():
+                self._hold(m.q)
+            return self._track(m.q, m.dq)
+        q, dq, end = self.playback.step()
+        if end:
+            self._hold(q)
+            log.info("轨迹执行完毕")
+        return self._track(q, dq)
+
+    def _cycle_fault(self) -> JointCommand:
+        return self._track(self.hold_q, np.zeros(6))  # keep holding while the motors can
+
+    def _track(self, q, dq) -> JointCommand:
+        self.q_cmd = np.asarray(q, dtype=float).copy()
+        self.dq_cmd = np.asarray(dq, dtype=float).copy()
+        return JointCommand(q=self.q_cmd.tolist(), dq=self.dq_cmd.tolist(),
+                            tau=self.arm.gravity_torque(self.q_cmd, self.camera))
+
+    def _watch_owner(self) -> None:
+        if self.owner is None or self.owner_lost_at is None:
+            return
+        gone = time.monotonic() - self.owner_lost_at
+        if self.state == S.TELEOP:
+            self.teleop_cmd = None  # slow down to HOLD right away
+        if gone > self.config.disconnect_pause_timeout:
+            if self.state == S.RUNNING:
+                self._set_state(S.PAUSED)
+                self.playback.ramp_to(0.0, self.config)
+                log.warning("持有者断线超过 %.1f s，自动暂停", self.config.disconnect_pause_timeout)
+            elif self.state in P2P_STATES and not self.braking:
+                self.braking = True
+        if gone > self.config.owner_release_timeout:
+            log.warning("持有者断线超过 %.1f s，释放控制权", self.config.owner_release_timeout)
+            self.owner = self.owner_lost_at = None
+
+    # ── helpers ─────────────────────────────────────────────────────────
+
+    def _apply_config(self, config: RobotConfig, camera: CameraProfile) -> None:
+        # build everything first, so a broken config leaves the executor unchanged
+        period = 1.0 / config.sample_rate
+        arm = ArmModel(config)  # control loop only
+        check_arm = ArmModel(config)  # upload checks, called from the service
+        teleop_ctl = Teleop(config, camera, period)
+        motion = JointMotion(period)
+        motion.reset(getattr(self, "q_cmd", np.zeros(6)))
+        self.config, self.camera, self.period = config, camera, period
+        self.arm, self.check_arm, self.teleop_ctl, self.motion = arm, check_arm, teleop_ctl, motion
+
+    def _hold(self, q) -> None:
+        self.hold_q = np.asarray(q, dtype=float).copy()
+        self.motion.reset(self.hold_q)
+        self.braking = False
+        self.playback = None
+        self._set_state(S.HOLD)
+
+    def _enter_fault(self, code: ErrorCode, message: str) -> None:
+        log.error("故障 %s：%s", code, message)
+        self.fault = Fault(code=code, message=message)
+        self.hold_q = self.q_meas.copy()
+        self.braking = False
+        self.playback = None
+        self._set_state(S.FAULT)
+
+    def _set_state(self, state: S) -> None:
+        if state != self.state:
+            log.info("状态 %s → %s", self.state.value, state.value)
+            self.state = state
+
+    def _need_owner(self, client_id: str) -> None:
+        if client_id != self.owner:
+            raise Rejected(ErrorCode.NOT_OWNER, "没有控制权，先获取控制权")
+
+    def _need_state(self, *states: S) -> None:
+        if self.state not in states:
+            raise self._bad_state()
+
+    def _bad_state(self) -> Rejected:
+        return Rejected(ErrorCode.BAD_STATE, f"当前状态 {self.state.value} 不能执行这个操作")
+
+    @staticmethod
+    def _zero_pose() -> Pose:
+        return Pose(pos=[0.0, 0.0, 0.0], quat={"w": 1.0, "x": 0.0, "y": 0.0, "z": 0.0})

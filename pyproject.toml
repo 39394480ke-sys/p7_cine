@@ -16,12 +16,21 @@ dependencies = [
 computer = [
     "scipy==1.18.1",
     "fastapi==0.162.2",
+    "websockets==17.4",  # scripts/pi_probe.py talks to the Pi
 ]
 # Raspberry Pi: pip install -e ".[pi]"
 pi = [
     "fastapi==0.162.2",
+    "uvicorn==0.54.0",
+    "websockets==17.4",
     "mujoco==3.17.0",
     "motorbridge==0.5.6",
+    "ruckig==0.19.4",  # no aarch64 wheel: built from source, needs build-essential + cmake
+    # teleop IK, ported from Rebot/teleop
+    "mink==1.4.0",
+    "qpsolvers==4.13.0",
+    "daqp==0.10.3",
+    "scipy==1.18.1",
 ]
 
 [tool.setuptools.packages.find]
