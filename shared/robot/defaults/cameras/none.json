@@ -1,7 +1,7 @@
 {
   "name": "none",
   "version": 1,
-  "tool0_to_camera": {"pos": [0, 0, 0], "quat": {"w": 1, "x": 0, "y": 0, "z": 0}},
+  "tool0_to_camera": {"pos": [0, 0, 0], "quat": {"w": 0.70710678, "x": 0, "y": 0, "z": 0.70710678}},
   "mass": 0.0,
   "com": [0, 0, 0],
   "calibrated_at": null,

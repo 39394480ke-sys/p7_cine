@@ -1,0 +1,55 @@
+/* Design tokens: every colour, font, radius and spacing the console uses. Change the look here. */
+:root {
+  /* surfaces */
+  --bg: #121416;
+  --bg-sunken: #0d0f11;
+  --bar: #16191c;
+  --card: #1a1d20;
+  --raised: #1d2125;
+  --raised-2: #22262b;
+  --hover: #262b30;
+  --selected: #2f353b;
+  --track: #121416;
+
+  /* lines */
+  --line: #2b3036;
+  --line-2: #363c43;
+  --line-3: #4a525b;
+
+  /* text */
+  --text: #e4e6e8;
+  --text-strong: #f2f3f4;
+  --text-dim: #9aa1a9;
+  --text-faint: #8a9199;
+  --text-off: #6b727a;
+  --knob: #e4e6e8;
+
+  /* meaning */
+  --accent: #62c6dd; /* the one main colour: live, selected, teleop */
+  --accent-ink: #0c1013;
+  --warn: #e8b65a; /* attention: hand guiding, moving, read-only */
+  --warn-ink: #14110a;
+  --danger: #e0624f;
+  --danger-deep: #8e2f24;
+  --ok: #6cc98a;
+
+  /* type */
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+
+  /* shape and space */
+  --r-sm: 5px;
+  --r: 6px;
+  --r-card: 8px;
+  --r-dlg: 10px;
+  --gap: 12px;
+  --gap-sm: 8px;
+  --bar-h: 56px;
+  --btn-h: 34px;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}

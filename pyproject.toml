@@ -16,6 +16,7 @@ dependencies = [
 computer = [
     "scipy==1.18.1",
     "fastapi==0.162.2",
+    "uvicorn==0.54.0",  # runs the local service
     "websockets==17.4",  # scripts/pi_probe.py talks to the Pi
 ]
 # Raspberry Pi: pip install -e ".[pi]"

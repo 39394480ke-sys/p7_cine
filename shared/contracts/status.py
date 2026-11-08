@@ -1,4 +1,4 @@
-"""8. RobotStatus: pushed by the Raspberry Pi to every connected web page, 30 times a second."""
+"""8. RobotStatus: pushed by the Raspberry Pi to every connected web page, 50 times a second."""
 
 from __future__ import annotations
 

@@ -1,0 +1,115 @@
+// One store for the whole page (Zustand).
+// - status arrives 50 times a second: components pick only the fields they show, so they
+//   re-render only when those change; the 3D view reads the latest joints every frame with
+//   useStore.getState() and never re-renders.
+// - stick and slider values live here too, so the gamepad can move the on-screen knobs.
+
+import { create } from "zustand";
+import type { CameraProfile, KeyPose, RobotStatus } from "../contracts";
+
+export type Conn = "connecting" | "online" | "offline";
+export type Mode = "joint" | "ee" | "target";
+export type Frame = "camera" | "base";
+export type Source = "screen" | "pad" | null;
+export type Overlay = null | "disable" | "save" | "pad" | "settings";
+export type ViewPreset = "reset" | "front" | "top" | "follow";
+export type Vec2 = [number, number];
+export type Vec3 = [number, number, number];
+
+// Values of the on-screen controls, each in [-1, 1].
+export interface Input {
+  pan: Vec2; // translation disc, x right, y up
+  rot: Vec2; // rotation disc, x right, y up
+  dist: number; // forward/back slider, up (forward) is +
+  roll: number; // roll slider, right is +
+  joints: number[]; // 6 joint sliders
+}
+export const ZERO_INPUT: Input = { pan: [0, 0], rot: [0, 0], dist: 0, roll: 0, joints: [0, 0, 0, 0, 0, 0] };
+
+function clientId(): string {
+  // Same tab after a reload: same id. New tab: new id (data doc, section 七).
+  let id = sessionStorage.getItem("client_id");
+  if (!id) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem("client_id", id);
+  }
+  return id;
+}
+
+export interface State {
+  clientId: string;
+  piAddress: string;
+  conn: Conn;
+  status: RobotStatus | null;
+  cameras: CameraProfile[];
+  keyposes: KeyPose[];
+  cachedConfigVersion: number | null;
+
+  // page state
+  tab: "find" | "compose";
+  mode: Mode;
+  frame: Frame;
+  speed: number; // percent, 5..100
+  target: Vec3 | null; // target_lock target, base frame
+  targetHow: "ahead" | "manual";
+  aheadDist: string;
+  manualXyz: [string, string, string];
+  grid: boolean;
+  cross: boolean;
+  frustum: boolean;
+  overlay: Overlay;
+  camMenu: boolean;
+  toast: { text: string; bad: boolean } | null;
+  view: { preset: ViewPreset; n: number };
+
+  // teleop input
+  input: Input;
+  source: Source;
+  screenHeld: string | null; // which on-screen control is held
+  padConnected: boolean;
+
+  set: (patch: Partial<State>) => void;
+  setInput: (patch: Partial<Input>) => void;
+  showToast: (text: string, bad?: boolean) => void;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+export const useStore = create<State>((set) => ({
+  clientId: clientId(),
+  piAddress: "",
+  conn: "connecting",
+  status: null,
+  cameras: [],
+  keyposes: [],
+  cachedConfigVersion: null,
+
+  tab: "find",
+  mode: "ee",
+  frame: "camera",
+  speed: 60,
+  target: null,
+  targetHow: "ahead",
+  aheadDist: "0.50",
+  manualXyz: ["0.30", "0.00", "0.15"],
+  grid: true,
+  cross: true,
+  frustum: true,
+  overlay: null,
+  camMenu: false,
+  toast: null,
+  view: { preset: "reset", n: 0 },
+
+  input: ZERO_INPUT,
+  source: null,
+  screenHeld: null,
+  padConnected: false,
+
+  set: (patch) => set(patch),
+  setInput: (patch) => set((s) => ({ input: { ...s.input, ...patch } })),
+  showToast: (text, bad = true) => {
+    clearTimeout(toastTimer);
+    set({ toast: { text, bad } });
+    toastTimer = setTimeout(() => set({ toast: null }), 4000);
+  },
+}));

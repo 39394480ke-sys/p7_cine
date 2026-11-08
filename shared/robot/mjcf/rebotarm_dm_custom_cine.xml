@@ -10,6 +10,12 @@
     <default class="collision">
       <geom type="mesh" contype="1" conaffinity="1" group="3" rgba="0.2 0.6 0.9 0.4" solref="0.004 1" solimp="0.95 0.99 0.001"/>
     </default>
+    <!-- Hand-placed boxes for collision checking only (planning, stage 6). Not part of the
+         physics. Pair list and safety distances: shared/validation/collision.py. Re-place them when the
+         camera bracket or the model changes. Show them in the MuJoCo viewer with group 4. -->
+    <default class="collision_box">
+      <geom type="box" contype="0" conaffinity="0" group="4" rgba="1 0.55 0.1 0.3"/>
+    </default>
   </default>
   <asset>
     <material name="aluminium" rgba="0.75 0.77 0.80 1"/>
@@ -659,6 +665,7 @@
     <geom name="floor" type="plane" size="1 1 0.01" rgba="0.9 0.9 0.9 1" contype="1" conaffinity="1" group="0" solref="0.004 1" solimp="0.95 0.99 0.001"/>
     <body name="base_link">
       <inertial pos="-3.4650183e-06 -2.6777608e-05 0.043507589" mass="0.910442" fullinertia="0.0017078382 0.0013253685 0.001728566 7.0768756e-08 5.9828391e-08 -4.7849003e-07"/>
+      <geom name="box_base_link_0" class="collision_box" pos="0.0000 0.0000 0.0426" size="0.0461 0.0461 0.0402"/>  <!-- base column: body, motor, bearings, posts, reinforcement (the bottom plate is under z_min, left out) -->
       <geom class="visual" mesh="base_link_aluminium" material="aluminium"/>
       <geom class="visual" mesh="base_link_motor" material="motor"/>
       <geom class="visual" mesh="base_link_petg" material="petg"/>
@@ -721,6 +728,9 @@
       <body name="link1" pos="-8.416e-05 0 0.08465" quat="1 0 0 0">
         <joint name="joint1" type="hinge" axis="0 0 1" range="-2.8 2.8"/>
         <inertial pos="0.0077637266 -0.0011551442 0.023307295" mass="0.318800" fullinertia="0.00049752707 0.00033757596 0.00042389677 4.896574e-06 -5.9403523e-05 1.2003777e-05"/>
+        <geom name="box_link1_0" class="collision_box" pos="0.0084 0.0366 0.0416" size="0.0402 0.0051 0.0424"/>  <!-- side plate +y -->
+        <geom name="box_link1_1" class="collision_box" pos="0.0085 -0.0335 0.0417" size="0.0402 0.0082 0.0424"/>  <!-- side plate -y with its bearing -->
+        <geom name="box_link1_2" class="collision_box" pos="0.0028 0.0000 0.0100" size="0.0347 0.0380 0.0171"/>  <!-- bottom: yaw limit plate and part 110 -->
         <geom class="visual" mesh="link1_aluminium" material="aluminium"/>
         <geom class="visual" mesh="link1_petg" material="petg"/>
         <geom class="visual" mesh="link1_steel" material="steel"/>
@@ -782,6 +792,7 @@
         <body name="link2" pos="0.020084 0.031625 0.05555" quat="0.70710548 -0.70710808 0 0">
           <joint name="joint2" type="hinge" axis="0 0 -1" range="-3.14 0" frictionloss="1.4"/>
           <inertial pos="-0.13302933 -0.0014710466 -0.030233396" mass="1.235005" fullinertia="0.00069339654 0.016992267 0.016793847 2.4656695e-06 -2.9094981e-05 -3.6173284e-06"/>
+          <geom name="box_link2_0" class="collision_box" pos="-0.1320 0.0000 -0.0316" size="0.1606 0.0286 0.0338"/>  <!-- upper arm: both motors, side plates, fillers, cover -->
           <geom class="visual" mesh="link2_aluminium" material="aluminium"/>
           <geom class="visual" mesh="link2_motor" material="motor"/>
           <geom class="visual" mesh="link2_petg" material="petg"/>
@@ -920,6 +931,9 @@
           <body name="link3" pos="-0.264 0 0" quat="1 0 0 0">
             <joint name="joint3" type="hinge" axis="0 0 1" range="-3.14 0" frictionloss="1.1"/>
             <inertial pos="0.14756592 -0.050445996 -0.030761689" mass="1.173977" fullinertia="0.0010477262 0.011957054 0.011845269 0.00075727227 -9.4549394e-05 8.0196615e-06"/>
+            <geom name="box_link3_0" class="collision_box" pos="0.1222 -0.0540 -0.0311" size="0.1490 0.0286 0.0352"/>  <!-- forearm: motor, side plates, fillers, cover -->
+            <geom name="box_link3_1" class="collision_box" pos="0.0156 -0.0270 0.0050" size="0.0382 0.0495 0.0051"/>  <!-- upper joint plate (+z) -->
+            <geom name="box_link3_2" class="collision_box" pos="0.0137 -0.0271 -0.0358" size="0.0401 0.0495 0.0367"/>  <!-- lower joint plate (-z) and handle -->
             <geom class="visual" mesh="link3_aluminium" material="aluminium"/>
             <geom class="visual" mesh="link3_motor" material="motor"/>
             <geom class="visual" mesh="link3_petg" material="petg"/>
@@ -1089,6 +1103,9 @@
             <body name="link4" pos="0.2426 -0.054 -0.001625" quat="1 0 0 0">
               <joint name="joint4" type="hinge" axis="0 0 1" range="-1.87 1.57" frictionloss="0.15"/>
               <inertial pos="0.06213239 -0.049867574 -0.029745152" mass="0.585260" fullinertia="0.00054163924 0.00082001064 0.00091443073 0.00030671991 1.0053308e-05 -6.9145869e-06"/>
+              <geom name="box_link4_0" class="collision_box" pos="0.0694 -0.0627 -0.0300" size="0.0485 0.0254 0.0316"/>  <!-- wrist: motor, bracket, cable restraint, cover -->
+              <geom name="box_link4_1" class="collision_box" pos="0.0237 -0.0135 0.0000" size="0.0518 0.0416 0.0041"/>  <!-- fork plate (+z) -->
+              <geom name="box_link4_2" class="collision_box" pos="0.0237 -0.0135 -0.0574" size="0.0518 0.0416 0.0061"/>  <!-- fork plate (-z) -->
               <geom class="visual" mesh="link4_aluminium" material="aluminium"/>
               <geom class="visual" mesh="link4_motor" material="motor"/>
               <geom class="visual" mesh="link4_petg" material="petg"/>
@@ -1176,6 +1193,12 @@
               <body name="link5" pos="0.078308 -0.0375 -0.03" quat="0.70710548 -0.70710808 0 0">
                 <joint name="joint5" type="hinge" axis="0 0 1" range="-1.57 1.57"/>
                 <inertial pos="-0.0023204688 6.4014252e-07 0.03687145" mass="0.470233" fullinertia="0.00024719371 0.00025483257 0.00020532516 6.82782e-09 -1.8113347e-06 -4.5157898e-08"/>
+                <geom name="box_link5_0" class="collision_box" pos="0.0007 0.0000 0.0400" size="0.0231 0.0286 0.0286"/>  <!-- joint-6 motor -->
+                <geom name="box_link5_1" class="collision_box" pos="-0.0049 0.0000 0.0349" size="0.0250 0.0386 0.0370"/>  <!-- cable restraints and plates 106, 107 -->
+                <!-- Silicone rest pad under the wrist (not in the CAD). At the zero pose the wrist hangs on it
+                     against the joint-3 motor on link2, so with the motors off joint4 rests at 0 like the real arm.
+                     Fills the 9.4 mm gap between the cable restraint and the motor at q = 0. -->
+                <geom name="wrist_rest_pad" class="collision" type="box" size="0.008 0.008 0.00520" pos="-0.028234 -0.000012 0.073803" quat="0.620914 0.338340 -0.338334 -0.620904" rgba="0.15 0.15 0.15 1"/>
                 <geom class="visual" mesh="link5_aluminium" material="aluminium"/>
                 <geom class="visual" mesh="link5_motor" material="motor"/>
                 <geom class="visual" mesh="link5_petg" material="petg"/>
@@ -1248,6 +1271,8 @@
                 <body name="link6" pos="0.028008 0 0.04" quat="0.70710548 0 0.70710808 0">
                   <joint name="joint6" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
                   <inertial pos="-0.021599708 5.6450216e-08 0.019945966" mass="0.246577" fullinertia="0.00014022324 0.00027211988 0.00025148809 -1.8884108e-09 8.4872864e-05 1.5430343e-09"/>
+                  <geom name="box_link6_0" class="collision_box" pos="-0.0172 0.0000 0.0089" size="0.0439 0.0267 0.0139"/>  <!-- camera bracket: connectors and plate 111 -->
+                  <geom name="box_link6_1" class="collision_box" pos="-0.0560 0.0000 0.0432" size="0.0051 0.0267 0.0296"/>  <!-- camera bracket: upright plate 112 -->
                   <geom class="visual" mesh="link6_cine_aluminium" material="aluminium"/>
                   <geom class="collision" mesh="col_link6_cine_00_02_Gripper_Connector_B_1_00"/>
                   <geom class="collision" mesh="col_link6_cine_00_02_Gripper_Connector_B_1_01"/>

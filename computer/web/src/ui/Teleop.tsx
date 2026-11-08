@@ -1,0 +1,252 @@
+// Teleop area: mode column, the two 6-DOF panels (or the joint sliders), and the lock notice.
+
+import { useGates } from "./useGates";
+import { Slider, Stick } from "./Controls";
+import { pointAhead } from "../logic/teleop";
+import { type Frame, type Mode, useStore } from "../logic/store";
+import { run } from "../logic/link";
+
+const LABELS = {
+  camera: {
+    p1: "位置平移", distName: "前后距离杆", distTop: "前 / +", distBot: "后 / −", pan: "画面平移",
+    pu: "上", pd: "下", pl: "左", pr: "右",
+    rot: "转头 / 俯仰", ru: "抬头", rd: "低头", rl: "左转", rr: "右转",
+    roll: "地平线 / 横滚", rollL: "左滚 / −", rollR: "右滚 / +", hint2: "右摇杆 · RB / LB",
+  },
+  base: {
+    p1: "位置平移", distName: "X 前后", distTop: "前 · +X", distBot: "后 · −X", pan: "Y 左右 / Z 上下",
+    pu: "上 · +Z", pd: "下 · −Z", pl: "左 · +Y", pr: "右 · −Y",
+    rot: "绕 Z 转（左右）/ 绕 Y 转（上下）", ru: "上", rd: "下", rl: "左", rr: "右",
+    roll: "绕 X 转", rollL: "左 / −", rollR: "右 / +", hint2: "右摇杆 · RB / LB",
+  },
+  target: {
+    p1: "绕目标运动", distName: "靠近 / 远离目标", distTop: "靠近", distBot: "远离", pan: "绕目标转（方位角）/ 升降（仰角）",
+    pu: "升", pd: "降", pl: "向左绕", pr: "向右绕",
+    rot: "转头 / 俯仰", ru: "抬头", rd: "低头", rl: "左转", rr: "右转",
+    roll: "滚转", rollL: "左滚 / −", rollR: "右滚 / +", hint2: "右摇杆不用 · RB / LB",
+  },
+};
+
+function ModeColumn({ locked }: { locked: boolean }) {
+  const mode = useStore((s) => s.mode);
+  const frame = useStore((s) => s.frame);
+  const speed = useStore((s) => s.speed);
+  const source = useStore((s) => s.source);
+  const set = useStore((s) => s.set);
+  const pill = (on: boolean) => ({
+    flex: 1, height: 30, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--r-sm)",
+    border: `1px solid ${on ? "var(--accent)" : "var(--line)"}`, background: on ? "var(--accent)" : "transparent",
+    color: on ? "var(--accent-ink)" : "var(--text-faint)", fontWeight: 600,
+  });
+  const pick = (m: Mode) => set({ mode: m, screenHeld: null, source: null });
+  return (
+    <div className="card" style={{ flex: "1 1 230px", maxWidth: 260, display: "flex", flexDirection: "column", gap: 12, padding: 12, opacity: locked ? 0.55 : 1 }}>
+      <div className="col">
+        <span className="lbl">遥控模式</span>
+        <div className="seg">
+          {([["joint", "关节"], ["ee", "末端"], ["target", "目标锁定"]] as [Mode, string][]).map(([k, l]) => (
+            <button key={k} type="button" className={mode === k ? "on" : ""} onClick={() => pick(k)}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {mode === "ee" && (
+        <div className="col">
+          <span className="lbl">坐标系</span>
+          <div className="seg">
+            {([["camera", "相机"], ["base", "基座"]] as [Frame, string][]).map(([k, l]) => (
+              <button key={k} type="button" className={frame === k ? "on" : ""} onClick={() => set({ frame: k })}>{l}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {mode === "target" && <TargetPicker />}
+      <div className="col" style={{ gap: 4 }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <label className="lbl" htmlFor="speed">总速度倍率</label>
+          <b className="mono">{speed}%</b>
+        </div>
+        <input id="speed" type="range" min={5} max={100} step={5} value={speed} onChange={(e) => set({ speed: +e.target.value })} />
+      </div>
+      <div className="grow" />
+      <div className="col">
+        <span className="lbl">当前生效输入</span>
+        <div className="row" style={{ gap: 6 }}>
+          <span style={pill(source === "screen")}>屏幕</span>
+          <span style={pill(source === "pad")}>手柄</span>
+          <button className="btn" type="button" style={{ height: 30, padding: "0 10px" }} onClick={() => set({ overlay: "pad" })}>手柄对照</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TargetPicker() {
+  const how = useStore((s) => s.targetHow);
+  const dist = useStore((s) => s.aheadDist);
+  const xyz = useStore((s) => s.manualXyz);
+  const target = useStore((s) => s.target);
+  const set = useStore((s) => s.set);
+  const row = (on: boolean) => ({
+    display: "flex", alignItems: "center", gap: 6, height: 34, padding: "0 8px", borderRadius: "var(--r-sm)",
+    border: `1px solid ${on ? "var(--line-3)" : "var(--line)"}`, background: on ? "var(--hover)" : "transparent",
+  });
+  const radio = (on: boolean) => ({
+    width: 10, height: 10, borderRadius: 5, border: `2px solid ${on ? "var(--warn)" : "var(--line-3)"}`, display: "inline-block",
+  });
+  const choose = { display: "flex", alignItems: "center", gap: 6, border: 0, background: "transparent", padding: 0, cursor: "pointer", whiteSpace: "nowrap", flex: "none" } as const;
+  const apply = () => {
+    const st = useStore.getState();
+    if (how === "ahead") {
+      const d = parseFloat(dist);
+      if (!st.status || !(d > 0)) return st.showToast("距离要大于 0，并且要连着树莓派");
+      set({ target: pointAhead(st.status.camera_pose.pos, st.status.camera_pose.quat, d) });
+    } else {
+      const p = xyz.map(parseFloat);
+      if (p.some((v) => !Number.isFinite(v))) return st.showToast("坐标要填数字（米）");
+      set({ target: [p[0], p[1], p[2]] });
+    }
+  };
+  return (
+    <div className="col">
+      <span className="lbl">目标点（基座坐标，米）</span>
+      <div style={row(how === "ahead")}>
+        <button type="button" style={choose} onClick={() => set({ targetHow: "ahead" })}><span style={radio(how === "ahead")} />镜头正前方</button>
+        <input className="num" aria-label="距离（米）" style={{ width: 52 }} value={dist} onChange={(e) => set({ aheadDist: e.target.value })} />
+        <span>米</span>
+      </div>
+      <div style={row(how === "manual")}>
+        <button type="button" style={choose} onClick={() => set({ targetHow: "manual" })}><span style={radio(how === "manual")} />手动</button>
+        {(["X", "Y", "Z"] as const).map((l, i) => (
+          <input key={l} className="num" aria-label={l} style={{ width: 0, flex: 1, minWidth: 0 }} value={xyz[i]}
+            onChange={(e) => { const v = [...xyz] as [string, string, string]; v[i] = e.target.value; set({ manualXyz: v }); }} />
+        ))}
+      </div>
+      <button className="btn sm" type="button" onClick={apply}>设为目标点</button>
+      <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>
+        {target ? `当前目标 ${target.map((v) => v.toFixed(3)).join(", ")}` : "还没有目标点"}
+      </span>
+    </div>
+  );
+}
+
+function SixDofPanels({ enabled }: { enabled: boolean }) {
+  const mode = useStore((s) => s.mode);
+  const frame = useStore((s) => s.frame);
+  const input = useStore((s) => s.input);
+  const padLive = useStore((s) => s.source === "pad");
+  const setInput = useStore((s) => s.setInput);
+  const L = LABELS[mode === "target" ? "target" : frame];
+  const target = mode === "target";
+  return (
+    <>
+      <div className="card" style={{ flex: "1 1 340px", minWidth: 0, display: "flex", flexDirection: "column", padding: "10px 14px" }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <b>{L.p1}</b><span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-faint)" }}>左摇杆 · RT / LT</span>
+        </div>
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 36, flexWrap: "wrap" }}>
+          <div className="col" style={{ alignItems: "center" }}>
+            <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{L.distName}</span>
+            <span style={{ fontSize: "var(--fs-sm)", fontWeight: 500 }}>{L.distTop}</span>
+            <Slider id="dist" vertical value={input.dist} onValue={(v) => setInput({ dist: v })} enabled={enabled}
+              live={padLive && !!input.dist} knob={38} style={{ width: 50, height: 190, borderRadius: 25 }} />
+            <span style={{ fontSize: "var(--fs-sm)", fontWeight: 500 }}>{L.distBot}</span>
+          </div>
+          <div className="col" style={{ alignItems: "center", gap: 2 }}>
+            <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{L.pan}</span>
+            <Stick id="pan" value={input.pan} onValue={(v) => setInput({ pan: v })} enabled={enabled}
+              live={padLive && !!(input.pan[0] || input.pan[1])} size={180} knob={56} labels={[L.pu, L.pd, L.pl, L.pr]} />
+          </div>
+        </div>
+      </div>
+      <div className="card" style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", padding: "10px 14px" }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <b style={{ fontSize: "var(--fs-md)" }}>绕相机光心旋转</b>
+          <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-faint)" }}>{L.hint2}</span>
+        </div>
+        <div className="col" style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+          <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{L.rot}</span>
+          <Stick id="rot" value={input.rot} onValue={(v) => setInput({ rot: v })} enabled={enabled} dim={target}
+            live={padLive && !!(input.rot[0] || input.rot[1])} size={136} knob={48} labels={[L.ru, L.rd, L.rl, L.rr]}>
+            {target && (
+              <div style={{
+                position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", padding: "6px 10px",
+                borderRadius: "var(--r-sm)", background: "var(--hover)", border: "1px solid var(--line-2)", fontSize: "var(--fs-sm)", whiteSpace: "nowrap",
+              }}>镜头自动对准目标</div>
+            )}
+          </Stick>
+          <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", marginTop: 4 }}>{L.roll}</span>
+          <Slider id="roll" value={input.roll} onValue={(v) => setInput({ roll: v })} enabled={enabled}
+            live={padLive && !!input.roll} knob={34} ends={[L.rollL, L.rollR]} style={{ width: 290, height: 44, borderRadius: 22 }} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function JointPanel({ enabled }: { enabled: boolean }) {
+  const joints = useStore((s) => s.input.joints);
+  const setInput = useStore((s) => s.setInput);
+  return (
+    <div className="card" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", padding: "10px 14px 12px" }}>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+        <b>关节速度</b>
+        <span className="lbl">离中间越远转得越快 · 松手回中停止 · 关节模式只用屏幕，手柄不起作用</span>
+      </div>
+      <div style={{ flex: 1, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", columnGap: 28, rowGap: 8, alignContent: "center", paddingTop: 8 }}>
+        {joints.map((v, i) => (
+          <div key={i} className="col">
+            <div className="row">
+              <span className="mono" style={{ fontSize: "var(--fs-sm)", color: "var(--text-dim)", fontWeight: 600 }}>J{i + 1}</span>
+              <span>joint{i + 1}</span>
+            </div>
+            <Slider id={`j${i}`} value={v} enabled={enabled} live={false} knob={32} ends={["−", "+"]}
+              onValue={(x) => { const j = [...useStore.getState().input.joints]; j[i] = x; setInput({ joints: j }); }}
+              style={{ height: 42, borderRadius: 21 }} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function TeleopArea() {
+  const g = useGates();
+  const mode = useStore((s) => s.mode);
+  const set = useStore((s) => s.set);
+  const locked = g.lockMsg !== "";
+  return (
+    <>
+      <ModeColumn locked={locked && !g.mine} />
+      <div style={{ flex: "999 1 560px", minWidth: 0, position: "relative", display: "flex", minHeight: 300 }}>
+        <div style={{
+          flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", gap: 12,
+          ...(locked ? { opacity: 0.4, filter: "grayscale(1)", pointerEvents: "none" } : {}),
+        }}>
+          {mode === "joint" ? <JointPanel enabled={g.teleop} /> : <SixDofPanels enabled={g.teleop} />}
+        </div>
+        {locked && (
+          <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <div className="row" style={{
+              gap: 12, padding: "12px 16px", borderRadius: "var(--r-card)", background: "var(--raised-2)",
+              border: "1px solid var(--line-2)", boxShadow: "0 8px 24px rgba(0,0,0,.45)",
+            }}>
+              <b style={{ fontSize: "var(--fs-md)" }}>{g.lockMsg}</b>
+              {g.online && g.control === "none" && (
+                <button className="btn primary" type="button" style={{ height: 30 }} onClick={() => run("acquire_control")}>获取控制权</button>
+              )}
+              {g.ackFault && (
+                <button className="btn" type="button" style={{ height: 30 }} onClick={() => run("ack_fault")}>确认故障</button>
+              )}
+              {g.mine && g.state === "DISABLED" && (
+                <button className="btn primary" type="button" style={{ height: 30 }} onClick={() => run("enable")}>使能</button>
+              )}
+              {g.lockMsg.startsWith("切回") && (
+                <button className="btn" type="button" style={{ height: 30 }} onClick={() => set({ tab: "find" })}>找机位</button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,111 @@
+"""Mac local service (FastAPI): serves the web page and the robot model, and keeps the cache.
+
+- /                    the built web page (computer/web/dist)
+- /static/robot/…      shared/robot: URDF and meshes for the 3D view
+- /api/settings        the Pi address, from data/computer/settings.json
+- /api/sync            pull robot config, camera library and key poses from the Pi into the cache
+- /api/robot_config, /api/cameras, /api/keyposes   read the cache
+
+The local service never moves the arm: commands, teleop and status go straight between the
+web page and the Pi. It syncs only when the web page asks, once, with a 2 s timeout.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, TypeAdapter
+
+from shared.contracts import CameraProfile, KeyPose, RobotConfig
+from shared.library import Store
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = ROOT / "data" / "computer"
+ROBOT_DIR = ROOT / "shared" / "robot"
+WEB_DIST = ROOT / "computer" / "web" / "dist"
+SETTINGS = DATA_DIR / "settings.json"
+PI_TIMEOUT = 2.0  # s, one request to the Pi; no retries here
+
+log = logging.getLogger("computer")
+
+
+class Settings(BaseModel):
+    pi_host: str = "192.168.1.101"
+    pi_port: int = 8000
+
+
+def load_settings() -> Settings:
+    """Created with the defaults on first run; edit the file to point at another Pi."""
+    if not SETTINGS.exists():
+        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        SETTINGS.write_text(Settings().model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return Settings.model_validate_json(SETTINGS.read_text(encoding="utf-8"))
+
+
+def create_app() -> FastAPI:
+    store = Store(DATA_DIR)
+    app = FastAPI(title="reBot_cine Mac")
+
+    def pi_get(path: str):
+        s = load_settings()
+        url = f"http://{s.pi_host}:{s.pi_port}{path}"
+        try:
+            with urllib.request.urlopen(url, timeout=PI_TIMEOUT) as r:
+                return json.loads(r.read())
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise HTTPException(502, f"连不上树莓派 {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
+
+    @app.get("/api/settings")
+    def get_settings() -> Settings:
+        return load_settings()
+
+    @app.post("/api/sync")
+    def sync() -> dict:
+        """Replace the cache with the Pi's robot config, camera library and key poses."""
+        config = RobotConfig.model_validate(pi_get("/api/robot_config"))
+        cameras = TypeAdapter(list[CameraProfile]).validate_python(pi_get("/api/cameras"))
+        keyposes = TypeAdapter(list[KeyPose]).validate_python(pi_get("/api/keyposes"))
+        store.save_robot_config(config, bump=False)
+        for cam in cameras:
+            store.save_camera(cam, bump=False)
+        names = {cam.name for cam in cameras}
+        for path in (DATA_DIR / "cameras").glob("*.json"):
+            if path.stem not in names:
+                path.unlink()
+        ids = {kp.id for kp in keyposes}
+        for kp in keyposes:
+            store.save_keypose(kp)
+        for kp in store.keyposes():
+            if kp.id not in ids:
+                store.delete_keypose(kp.id)
+        log.info("已同步：配置 v%d，相机 %d 个，关键姿态 %d 个", config.version, len(cameras), len(keyposes))
+        return {"robot_config_version": config.version, "cameras": len(cameras), "keyposes": len(keyposes)}
+
+    @app.get("/api/robot_config")
+    def get_robot_config() -> RobotConfig:
+        return store.robot_config()
+
+    @app.get("/api/cameras")
+    def get_cameras() -> list[CameraProfile]:
+        return store.cameras()
+
+    @app.get("/api/keyposes")
+    def get_keyposes() -> list[KeyPose]:
+        return store.keyposes()
+
+    app.mount("/static/robot", StaticFiles(directory=ROBOT_DIR), name="robot")
+    if WEB_DIST.exists():
+        app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
+    else:
+        @app.get("/", response_class=HTMLResponse)
+        def not_built() -> str:
+            return "<p>网页还没打包：<code>cd computer/web && npm run build</code>，然后重启本服务。</p>"
+
+    return app

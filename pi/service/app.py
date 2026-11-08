@@ -1,6 +1,6 @@
 """Raspberry Pi network service (FastAPI).
 
-- /ws/control?client_id=…  commands and replies (CommandResult), plus RobotStatus 30 times a second
+- /ws/control?client_id=…  commands and replies (CommandResult), plus RobotStatus 50 times a second
 - /ws/teleop?client_id=…   TeleopCmd, kept apart so it never waits behind a command
 - /api/…                   the main storage: robot config, cameras, projects, key poses
 
@@ -37,7 +37,7 @@ from shared.contracts import (
 from shared.library import Store
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "pi"
-STATUS_HZ = 30
+STATUS_HZ = 50  # RobotStatus pushes a second (data doc, section 8)
 SEND_TIMEOUT = 0.5  # s, a page that cannot take a status message in time misses it
 SEEN_REQUESTS = 1000  # replies kept for repeated request_ids
 
@@ -69,13 +69,23 @@ def create_app(driver_name: str) -> FastAPI:
     replies: OrderedDict[str, CommandResult] = OrderedDict()
 
     async def push_status() -> None:
+        loop = asyncio.get_running_loop()
+        period = 1.0 / STATUS_HZ
+        tick = loop.time()
         while True:
-            await asyncio.sleep(1.0 / STATUS_HZ)
+            # fixed beat: the time spent sending does not add up and lower the rate
+            tick += period
+            delay = tick - loop.time()
+            if delay < -period:  # fell more than a period behind: start the beat again from now
+                tick = loop.time()
+                delay = 0.0
+            await asyncio.sleep(max(0.0, delay))
             if not viewers:
                 continue
             text = executor.status().model_dump_json()
-            results = await asyncio.gather(*(c.send(text) for c in list(viewers)), return_exceptions=True)
-            for c, r in zip(list(viewers), results):
+            targets = list(viewers)
+            results = await asyncio.gather(*(c.send(text) for c in targets), return_exceptions=True)
+            for c, r in zip(targets, results):
                 if isinstance(r, Exception) and not isinstance(r, asyncio.TimeoutError):
                     viewers.discard(c)
 

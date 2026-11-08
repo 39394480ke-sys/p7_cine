@@ -22,8 +22,8 @@
 
 一步一步开发，每个阶段由用户验收通过后才进入下一阶段。**只做当前阶段的内容，不提前写后面阶段的代码。**
 
-- 已完成：阶段 0（准备）、阶段 1（骨架、数据格式、运动学）、阶段 2（树莓派仿真闭环）
-- 下一个：阶段 3（最小网页 + 三维预览 + 遥控），等用户说开始再做
+- 已完成：阶段 0（准备）、阶段 1（骨架、数据格式、运动学）、阶段 2（树莓派仿真闭环）、阶段 3（最小网页 + 三维预览 + 遥控）
+- 下一个：阶段 4，等用户说开始再做
 
 ## 两台机器
 
@@ -32,7 +32,7 @@
 | Mac | 本机，代码在 `/Users/ke/dev/reBot_cine` | mamba 环境 `cine`，装 `.[computer]` |
 | 树莓派 4B | `bensonpi@192.168.1.101`（网线），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
 
-树莓派地址只写在 `scripts/pi.env` 里，脚本都从那里读。
+树莓派地址写在两处：脚本从 `scripts/pi.env` 读；网页从 `data/computer/settings.json` 读（本地服务第一次启动时自动生成）。
 
 ## 常用命令
 
@@ -44,4 +44,12 @@ scripts/pi_env.sh                  # 在树莓派上建好或更新 cine 环境�
 scripts/pi_run.sh python scripts/check_model.py   # 在树莓派上运行一条命令
 scripts/pi_service.sh start sim   # 在树莓派后台启动服务（stop / status / log）
 python scripts/pi_probe.py --traj # 从 Mac 连树莓派：遥控、轨迹、暂停继续、失能
+
+# 网页控制台（阶段 3）
+cd computer/web && npm install && npm run build && cd ../..   # 第一次，或改了网页代码后
+python -m computer.service         # Mac 本地服务，打开 http://localhost:8001（Ctrl-C 停止）
+python scripts/gen_types.py        # 改了 shared/contracts 后重新生成网页类型
+cd computer/web && npm run dev     # 开发时热更新，http://localhost:5173
 ```
+
+网页代码结构：`src/theme/tokens.css` 是全部设计变量；`src/Layout.tsx` 拼装各块界面（`src/ui/`）；连接、按钮能不能点、摇杆换算和手柄这些逻辑在 `src/logic/`，不写在界面组件里。`src/contracts.ts` 是生成的，不手改。

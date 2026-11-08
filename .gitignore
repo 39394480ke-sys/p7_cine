@@ -5,3 +5,4 @@ __pycache__/
 build/
 node_modules/
 .DS_Store
+computer/web/dist/
