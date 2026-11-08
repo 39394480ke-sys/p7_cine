@@ -120,6 +120,39 @@ class ArmModel:
             tau += self._payload_jacobian(q, camera.com).T @ (-camera.mass * self.model.gravity.linear)
         return [float(v) for v in tau]
 
+    def arm_gravity_torque(self, q) -> list[float]:
+        """Torque that holds the arm alone (no camera) still at q, N·m per joint."""
+        return [float(v) for v in pin.computeGeneralizedGravity(self.model, self.data, np.asarray(q, dtype=float))]
+
+    def payload_regressor(self, q) -> np.ndarray:
+        """6×4 matrix Y: holding torque of a payload = Y @ [m, m·cx, m·cy, m·cz], com in tool0."""
+        q = np.asarray(q, dtype=float)
+        pin.computeJointJacobians(self.model, self.data, q)
+        pin.updateFramePlacements(self.model, self.data)
+        jac = pin.getJointJacobian(self.model, self.data, self.joint6_id, pin.LOCAL_WORLD_ALIGNED)
+        jv, jw = jac[:3], jac[3:]
+        up = -self.model.gravity.linear  # holding force per kg, pointing up
+        tool0 = self.data.oMf[self.tool0_id]
+        d = tool0.translation - self.data.oMi[self.joint6_id].translation
+        col_m = jv.T @ up + jw.T @ np.cross(d, up)
+        cols_mc = jw.T @ (-pin.skew(up) @ tool0.rotation)
+        return np.column_stack([col_m, cols_mc])
+
+    def fit_payload(self, qs, taus) -> tuple[float, list[float], float]:
+        """Least-squares payload from measured holding torques at several poses.
+
+        Returns mass (kg), centre of mass relative to tool0 (m) and the RMS of the fit
+        residual (N·m). The arm's own gravity (no camera) is taken off first.
+        """
+        rows = [self.payload_regressor(q) for q in qs]
+        rest = [np.asarray(t, dtype=float) - np.asarray(self.arm_gravity_torque(q)) for q, t in zip(qs, taus)]
+        y_mat, y = np.vstack(rows), np.concatenate(rest)
+        x, *_ = np.linalg.lstsq(y_mat, y, rcond=None)
+        mass = float(x[0])
+        com = [float(v) for v in (x[1:] / mass)] if abs(mass) > 1e-6 else [0.0, 0.0, 0.0]
+        rms = float(np.sqrt(np.mean((y_mat @ x - y) ** 2)))
+        return mass, com, rms
+
     def _payload_jacobian(self, q, com_in_tool0) -> np.ndarray:
         """3×6 linear Jacobian (world frame) of a point given in the tool0 frame."""
         pin.computeJointJacobians(self.model, self.data, q)

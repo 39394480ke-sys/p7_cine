@@ -12,11 +12,14 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from typing import Callable
 
 import numpy as np
 
 from pi.driver import make_driver
 from shared.contracts import (
+    CalibProgress,
+    CalibResult,
     CameraProfile,
     CameraRef,
     Command,
@@ -41,6 +44,14 @@ log = logging.getLogger("executor")
 
 S = RobotState
 P2P_STATES = (S.MOVING_TO_START, S.PARKING, S.CALIBRATING)  # Ruckig point-to-point moves
+
+# payload calibration (data doc, section 四 2)
+CALIB_SETTLE = 0.5  # s, wait at each pose before sampling
+CALIB_SAMPLE = 2.0  # s, average the torques this long
+CALIB_MAX_MASS = 1.5  # kg
+CALIB_MAX_RMS = 0.5  # N·m, fit residual
+CALIB_MASS_TOL = 0.2  # relative difference to mass_measured, when it is filled in
+NO_CAMERA = "none"
 
 
 class Rejected(Exception):
@@ -69,6 +80,12 @@ class Executor:
         self.q_cmd = np.zeros(6)
         self.dq_cmd = np.zeros(6)
         self.cam_se3 = None
+        self.tau_meas = np.zeros(6)
+        self.calib: dict | None = None  # payload calibration in progress
+        self.calib_result: CalibResult | None = None
+        self.pending_camera: CameraProfile | None = None  # calibrated profile, applied once back at rest
+        # set by the service: (camera, samples, mass, com, rms, ok) -> saved profile or None
+        self.on_payload: Callable[..., CameraProfile | None] | None = None
         self.overruns = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -108,6 +125,9 @@ class Executor:
                 traj_id=self.traj.id if self.traj else None,
                 traj_time=self.playback.s if playing else None,
                 fault=self.fault,
+                calib_progress=(CalibProgress(done=min(self.calib["i"], len(self.calib["poses"])), total=len(self.calib["poses"]))
+                                if self.state == S.CALIBRATING and self.calib else None),
+                calib_result=self.calib_result,
                 robot_config_version=self.config.version,
                 camera=CameraRef(name=self.camera.name, version=self.camera.version),
             )
@@ -228,7 +248,10 @@ class Executor:
             self.playback.ramp_to(1.0, self.config)
         elif t == CommandType.ABORT:
             self._need_state(S.PAUSED, S.CALIBRATING)
-            self._abort_playback()
+            if self.state == S.CALIBRATING:
+                self.braking = True  # stop with Ruckig, then HOLD; the samples are dropped
+            else:
+                self._abort_playback()
         elif t == CommandType.ACK_FAULT:
             self._need_state(S.FAULT)
             lost = self.fault is not None and self.fault.code == ErrorCode.POWER_LOSS
@@ -239,7 +262,11 @@ class Executor:
             else:
                 self._hold(self.q_meas)
         elif t == CommandType.CALIBRATE_PAYLOAD:
-            raise Rejected(None, "负载校准在阶段 4 做，现在还不能用")
+            self._need_state(S.HOLD)
+            poses = [np.asarray(p, dtype=float) for p in self.config.payload_calib_q]
+            self.calib = {"poses": poses, "i": 0, "phase": "move", "t": 0.0, "q": [], "tau": [], "samples": []}
+            self.calib_result = None
+            self._start_move(S.CALIBRATING, poses[0])
         else:
             raise Rejected(None, f"{t} 由网络服务处理")
         return None
@@ -312,6 +339,7 @@ class Executor:
             return
         js = self.driver.read()
         self.q_meas = np.asarray(js.q)
+        self.tau_meas = np.asarray(js.tau)
         self.cam_se3 = self.arm.camera_se3(self.q_meas, self.camera)
         if js.errors and self.state not in (S.DISABLED, S.FAULT):
             code = ErrorCode.POWER_LOSS if self.driver.power_lost() else ErrorCode.MOTOR_FAULT
@@ -359,7 +387,69 @@ class Executor:
         return self._cycle_p2p()
 
     def _cycle_calibrating(self) -> JointCommand:
-        return self._cycle_p2p()
+        """Move to each calibration pose, settle, sample the torques; then fit and go back to rest."""
+        c, m = self.calib, self.motion
+        if self.braking or c is None:  # pause or abort: stop, hold, drop the samples
+            m.step_velocity(np.zeros(6))
+            if m.stopped():
+                self.calib = None
+                self._hold(m.q)
+            return self._track(m.q, m.dq)
+        now = time.monotonic()
+        if c["phase"] in ("move", "return"):
+            if not m.step_to(self.move_target):
+                return self._track(m.q, m.dq)
+            if c["phase"] == "return":  # back at rest: take the new camera, then hold
+                if self.pending_camera is not None:
+                    self._apply_config(self.config, self.pending_camera)
+                    self.pending_camera = None
+                self.calib = None
+                self._hold(self.move_target)
+                return self._track(self.hold_q, np.zeros(6))
+            c["phase"], c["t"] = "settle", now
+        if c["phase"] == "settle" and now - c["t"] >= CALIB_SETTLE:
+            c["phase"], c["t"], c["q"], c["tau"] = "sample", now, [], []
+        if c["phase"] == "sample":
+            c["q"].append(self.q_meas.copy())
+            c["tau"].append(self.tau_meas.copy())
+            if now - c["t"] >= CALIB_SAMPLE:
+                c["samples"].append({"q": np.mean(c["q"], axis=0).tolist(), "tau": np.mean(c["tau"], axis=0).tolist()})
+                c["i"] += 1
+                if c["i"] < len(c["poses"]):
+                    self.move_target, c["phase"] = c["poses"][c["i"]], "move"
+                else:
+                    self._finish_calibration()
+                    self.move_target, c["phase"] = np.asarray(self.config.parking_q, dtype=float), "return"
+        return self._track(self.move_target if c["phase"] != "move" else m.q, np.zeros(6))
+
+    def _finish_calibration(self) -> None:
+        samples = self.calib["samples"]
+        qs, taus = [s["q"] for s in samples], [s["tau"] for s in samples]
+        for s in samples:
+            s["tau_arm_model"] = self.arm.arm_gravity_torque(s["q"])
+        mass, com, rms = self.arm.fit_payload(qs, taus)
+        cam = self.camera
+        why = ""
+        if cam.name != NO_CAMERA:
+            if mass <= 0 or mass > CALIB_MAX_MASS:
+                why = f"算出的重量 {mass:.3f} kg 不合理（应在 0–{CALIB_MAX_MASS} kg）"
+            elif rms > CALIB_MAX_RMS:
+                why = f"拟合残差 {rms:.2f} N·m 太大（上限 {CALIB_MAX_RMS}）"
+            elif cam.mass_measured and abs(mass - cam.mass_measured) > CALIB_MASS_TOL * cam.mass_measured:
+                why = f"算出 {mass:.3f} kg，和电子秤的 {cam.mass_measured:.3f} kg 相差超过 20%"
+        ok = not why
+        saved = None
+        if self.on_payload is not None:
+            saved = self.on_payload(cam.name, samples, mass, com, rms, ok and cam.name != NO_CAMERA)
+        if cam.name == NO_CAMERA:
+            message = f"无相机：只测量，没有保存（拟合出 {mass:.3f} kg，残差 {rms:.2f} N·m）"
+        elif ok:
+            message = f"校准成功：{mass:.3f} kg，残差 {rms:.2f} N·m"
+            self.pending_camera = saved
+        else:
+            message = f"校准失败，结果没有保存：{why}"
+        log.info("负载校准 %s：%s", cam.name, message)
+        self.calib_result = CalibResult(camera=cam.name, ok=ok, message=message, mass=mass, com=com, rms=rms)
 
     def _cycle_p2p(self) -> JointCommand | None:
         m = self.motion

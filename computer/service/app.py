@@ -5,6 +5,7 @@
 - /api/settings        the Pi address, from data/computer/settings.json
 - /api/sync            pull robot config, camera library and key poses from the Pi into the cache
 - /api/robot_config, /api/cameras, /api/keyposes   read the cache
+- PUT / DELETE /api/cameras/{name}   change the camera library on the Pi, then sync
 
 The local service never moves the arm: commands, teleop and status go straight between the
 web page and the Pi. It syncs only when the web page asks, once, with a 2 s timeout.
@@ -62,6 +63,22 @@ def create_app() -> FastAPI:
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise HTTPException(502, f"连不上树莓派 {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
 
+    def pi_send(method: str, path: str, body: dict | None = None):
+        """One write request to the Pi; its HTTP errors come back to the page unchanged."""
+        s = load_settings()
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(f"http://{s.pi_host}:{s.pi_port}{path}", data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=PI_TIMEOUT) as r:
+                text = r.read()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as e:
+            detail = json.loads(e.read() or b"{}").get("detail", str(e))
+            raise HTTPException(e.code, detail)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise HTTPException(502, f"连不上树莓派 {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
+
     @app.get("/api/settings")
     def get_settings() -> Settings:
         return load_settings()
@@ -95,6 +112,17 @@ def create_app() -> FastAPI:
     @app.get("/api/cameras")
     def get_cameras() -> list[CameraProfile]:
         return store.cameras()
+
+    @app.put("/api/cameras/{name}")
+    def put_camera(name: str, profile: CameraProfile) -> CameraProfile:
+        saved = CameraProfile.model_validate(pi_send("PUT", f"/api/cameras/{name}", profile.model_dump(mode="json")))
+        sync()
+        return saved
+
+    @app.delete("/api/cameras/{name}")
+    def delete_camera(name: str) -> None:
+        pi_send("DELETE", f"/api/cameras/{name}")
+        sync()
 
     @app.get("/api/keyposes")
     def get_keyposes() -> list[KeyPose]:

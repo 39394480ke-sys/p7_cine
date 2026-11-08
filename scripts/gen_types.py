@@ -26,7 +26,7 @@ OUT = WEB / "src" / "contracts.ts"
 MODELS = [
     c.Quat, c.Pose, c.CameraRef, c.CameraProfile, c.RobotConfig, c.Workspace,
     c.Command, c.CommandResult, c.CameraNamePayload, c.SaveKeyposePayload,
-    c.RobotStatus, c.Fault, c.CalibProgress, c.TeleopCmd,
+    c.RobotStatus, c.Fault, c.CalibProgress, c.CalibResult, c.TeleopCmd,
     c.KeyPose, c.Project, c.Node, c.Edge, c.Curve, c.Target,
     c.Trajectory, c.Section, c.PlanResult, c.Issue, c.Interval, c.NodeTime, c.NodeSolution, c.Preview,
 ]

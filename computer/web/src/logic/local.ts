@@ -61,3 +61,28 @@ export function syncIfStale(): void {
     void sync();
   }
 }
+
+async function write(method: "PUT" | "DELETE", path: string, body?: unknown): Promise<boolean> {
+  try {
+    const r = await fetch(path, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!r.ok) {
+      const b = await r.json().catch(() => ({}));
+      const d = b.detail;
+      useStore.getState().showToast(typeof d === "string" ? d : d?.message ?? `操作失败（${r.status}）`);
+      return false;
+    }
+    await loadCache();
+    return true;
+  } catch {
+    useStore.getState().showToast("本地服务没有回应");
+    return false;
+  }
+}
+
+/** New or changed camera profile; the Pi bumps the version. */
+export const saveCamera = (profile: CameraProfile) => write("PUT", `/api/cameras/${encodeURIComponent(profile.name)}`, profile);
+export const deleteCamera = (name: string) => write("DELETE", `/api/cameras/${encodeURIComponent(name)}`);

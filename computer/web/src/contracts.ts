@@ -55,6 +55,7 @@ export type RobotState =
 
 export interface Contracts {
   CalibProgress?: CalibProgress;
+  CalibResult?: CalibResult;
   CameraNamePayload?: CameraNamePayload;
   CameraProfile?: CameraProfile;
   CameraRef?: CameraRef;
@@ -89,6 +90,17 @@ export interface Contracts {
 export interface CalibProgress {
   done: number;
   total: number;
+}
+/**
+ * Outcome of the last payload calibration. ok False: message says why (CALIB_FAILED).
+ */
+export interface CalibResult {
+  camera: string;
+  ok: boolean;
+  message?: string;
+  mass?: number | null;
+  com?: [number, number, number] | null;
+  rms?: number | null;
 }
 /**
  * Payload of set_camera and calibrate_payload.
@@ -416,6 +428,7 @@ export interface RobotStatus {
   traj_id?: string | null;
   traj_time?: number | null;
   calib_progress?: CalibProgress | null;
+  calib_result?: CalibResult | null;
   fault?: Fault | null;
   robot_config_version: number;
   camera: CameraRef;

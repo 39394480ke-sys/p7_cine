@@ -1,6 +1,7 @@
 // Dialogs, the settings drawer and the toast.
 
 import { useEffect, useState } from "react";
+import { CameraLibrary } from "./CameraLibrary";
 import { useGates } from "./useGates";
 import { DEADZONE } from "../logic/gamepad";
 import { reconnect, run } from "../logic/link";
@@ -141,10 +142,7 @@ function SettingsDrawer() {
               三维视图显示相机视锥<span className={`sw ${frustum ? "on" : ""}`} />
             </button>
           </div>
-          <div className="col" style={{ gap: 8 }}>
-            <span className="lbl">相机设备库</span>
-            <span className="dim" style={{ lineHeight: 1.6 }}>光心偏移、重量重心、负载校准（阶段 4）</span>
-          </div>
+          <CameraLibrary />
         </div>
       </div>
     </div>

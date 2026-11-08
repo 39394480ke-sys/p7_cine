@@ -15,6 +15,6 @@ from .errors import ErrorCode
 from .plan import Interval, Issue, NodeSolution, NodeTime, PlanResult, Preview
 from .project import Curve, Edge, KeyPose, Node, Project, Target
 from .robot_config import RobotConfig, Workspace
-from .status import CalibProgress, Fault, RobotState, RobotStatus
+from .status import CalibProgress, CalibResult, Fault, RobotState, RobotStatus
 from .teleop import TeleopCmd
 from .trajectory import Section, Trajectory

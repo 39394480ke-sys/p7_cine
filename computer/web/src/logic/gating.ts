@@ -39,6 +39,7 @@ export interface Gates {
   handNeedsCalib: boolean;
   setCamera: boolean;
   saveKeypose: boolean;
+  calibrate: boolean; // calibrate_payload
   stop: string | null; // label of the stop button, when one applies
   ackFault: boolean;
   pause: boolean;
@@ -94,6 +95,7 @@ export function gates(
     handNeedsCalib: online && !calibrated && (state === "HOLD" || state === "DISABLED"),
     setCamera: s("DISABLED", "HOLD"),
     saveKeypose: s("HOLD", "GRAVITY_COMP"),
+    calibrate: s("HOLD"),
     stop: !mine ? null
       : state === "PARKING" ? "停止回零"
       : state === "MOVING_TO_START" ? "停止移动"

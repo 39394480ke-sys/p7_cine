@@ -8,9 +8,9 @@ hardware values are in hardware.yaml next to this file.
   guiding): kp = 0, kd = kd_free. tau is multiplied by each joint's gravity_scale.
 - zero_offset: the motor reading at the joint's zero; subtracted on read, added on send, so the
   zero stored in the motors is never changed.
-- Power loss while enabled (E-stop): motorbridge keeps returning the last reading, so it is
-  detected from two signs: all 6 readings frozen for STALE_TIME, or a motor that answered as
-  enabled now answering as disabled (it was powered up again).
+- Power loss while enabled (E-stop): motorbridge keeps returning the last reading, so it only
+  shows once power is back: a motor that answered as enabled now answers as disabled. Frozen
+  readings are not a sign: a still arm (hand guiding, hold) reads exactly the same for seconds.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from .. import Driver
 
 HARDWARE = Path(__file__).resolve().parent / "hardware.yaml"
 FIRST_READ_TIMEOUT = 1.0  # s, every motor must have answered once by then
-STALE_TIME = 0.5  # s, all 6 readings unchanged this long while enabled = no power
 ENABLED, DISABLED_STATUS = 0x1, 0x0
 
 # Damiao status codes in the feedback frame (0 disabled, 1 enabled are normal)
@@ -117,7 +116,8 @@ class RealDriver(Driver):
             if st is None:
                 errors.append(f"{name} 没有反馈")
                 continue
-            q[i], dq[i], tau[i] = st.pos - self.zero_offset[i], st.vel, st.torq
+            # torque in the executor's model units: sent torque was multiplied by gravity_scale
+            q[i], dq[i], tau[i] = st.pos - self.zero_offset[i], st.vel, st.torq / self.gravity_scale[i]
             if st.status_code in STATUS:
                 errors.append(f"{name} {STATUS[st.status_code]}")
         if self.enabled:
@@ -130,11 +130,8 @@ class RealDriver(Driver):
     def _reset_power_watch(self) -> None:
         self._power_lost = False
         self._seen_enabled = [False] * 6
-        self._last_states: list | None = None
-        self._frozen_since: float | None = None
 
     def _watch_power(self, states: list, errors: list[str]) -> None:
-        now = time.monotonic()
         for i, st in enumerate(states):
             if st is None:
                 continue
@@ -143,14 +140,6 @@ class RealDriver(Driver):
             elif st.status_code == DISABLED_STATUS and self._seen_enabled[i]:
                 self._power_lost = True
                 errors.append(f"{self.joints[i]['name']} 断过电，电机已失能")
-        if states == self._last_states:  # MotorState compares by value
-            self._frozen_since = self._frozen_since or now
-            if now - self._frozen_since >= STALE_TIME:
-                self._power_lost = True
-                errors.append(f"6 个电机的读数 {STALE_TIME:.1f} s 没有变化，可能断电")
-        else:
-            self._frozen_since = None
-        self._last_states = states
 
     def close(self) -> None:
         if self.ctrl is None:

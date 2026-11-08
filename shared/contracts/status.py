@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from .common import CameraRef, Contract, Joints6, Pose
+from .common import CameraRef, Contract, Joints6, Pose, Vec3
 from .errors import ErrorCode
 
 
@@ -32,6 +32,17 @@ class CalibProgress(Contract):
     total: int
 
 
+class CalibResult(Contract):
+    """Outcome of the last payload calibration. ok False: message says why (CALIB_FAILED)."""
+
+    camera: str
+    ok: bool
+    message: str = ""
+    mass: float | None = None  # kg
+    com: Vec3 | None = None  # relative to tool0, m
+    rms: float | None = None  # N·m, fit residual
+
+
 class RobotStatus(Contract):
     state: RobotState
     is_sim: bool
@@ -42,6 +53,7 @@ class RobotStatus(Contract):
     traj_id: str | None = None
     traj_time: float | None = None  # trajectory time, does not advance while paused
     calib_progress: CalibProgress | None = None
+    calib_result: CalibResult | None = None  # last payload calibration; cleared when a new one starts
     fault: Fault | None = None
     robot_config_version: int
     camera: CameraRef

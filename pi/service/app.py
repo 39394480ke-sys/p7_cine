@@ -14,7 +14,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 import uuid
+from datetime import datetime, timezone
 from collections import OrderedDict
 from pathlib import Path
 
@@ -62,6 +64,22 @@ def create_app(driver_name: str) -> FastAPI:
     if driver_name == "real" and not config.calibrated:
         log.warning("机械臂配置还没标定（calibrated=false）：真机只能读数，不能使能")
     executor = Executor(driver_name, config, store.camera(store.active_camera_name()))
+
+    def on_payload(name, samples, mass, com, rms, save) -> CameraProfile | None:
+        """End of a payload calibration (executor thread): keep the raw data, save the result."""
+        logs = DATA_DIR / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        raw = {"camera": name, "driver": driver_name, "samples": samples, "mass": mass, "com": com, "rms": rms,
+               "saved": save}
+        path = logs / f"payload_calib_{time.strftime('%Y%m%d_%H%M%S')}.json"
+        path.write_text(json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8")
+        if not save:
+            return None
+        profile = store.camera(name).model_copy(
+            update={"mass": mass, "com": com, "calibrated_at": datetime.now(timezone.utc)})
+        return store.save_camera(profile)  # version + 1
+
+    executor.on_payload = on_payload
 
     control: dict[str, Conn] = {}  # client_id -> current control connection
     teleop: dict[str, WebSocket] = {}  # client_id -> current teleop connection
