@@ -1,0 +1,56 @@
+"""1. RobotConfig: arm limits and behaviour settings.
+
+The live copy is in data/pi/ on the Raspberry Pi; the factory template is in shared/robot/defaults/.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from pydantic import Field, model_validator
+
+from .common import Contract, Joints6
+
+
+class Workspace(Contract):
+    # The camera optical centre must stay above this height (e.g. the table), metres.
+    z_min: float
+
+
+class RobotConfig(Contract):
+    version: int
+    urdf: str  # relative to shared/robot/
+    calibrated: bool  # limits measured on the real arm; False means --driver sim only
+    joint_names: Annotated[list[str], Field(min_length=6, max_length=6)]
+
+    q_min: Joints6  # rad
+    q_max: Joints6  # rad
+    v_max: Joints6  # rad/s
+    a_max: Joints6  # rad/s²
+    j_max: Joints6  # rad/s³
+    workspace: Workspace
+
+    sample_rate: float  # trajectory sample rate, Hz
+    teleop_v_scale: float = 0.5
+    move_to_start_scale: float = 0.2
+    parking_q: Joints6
+    start_tolerance: float  # rad
+
+    teleop_timeout: float = 0.15  # s
+    disconnect_pause_timeout: float = 1.0  # s
+    owner_release_timeout: float = 5.0  # s
+    pause_ramp: float = 0.8  # s
+
+    payload_calib_q: Annotated[list[Joints6], Field(min_length=8, max_length=12)]
+
+    @model_validator(mode="after")
+    def _check(self) -> RobotConfig:
+        for i in range(6):
+            if self.q_min[i] >= self.q_max[i]:
+                raise ValueError(f"q_min[{i}] must be below q_max[{i}]")
+        for name in ("v_max", "a_max", "j_max"):
+            if any(v <= 0 for v in getattr(self, name)):
+                raise ValueError(f"{name} must be positive")
+        if self.sample_rate <= 0:
+            raise ValueError("sample_rate must be positive")
+        return self

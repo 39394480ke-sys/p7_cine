@@ -1,0 +1,9 @@
+# Shared by the Mac and the Raspberry Pi. Only Python, Pinocchio (compiled C++) and pip live here.
+# Everything else is in pyproject.toml. Create:  mamba env create -f environment.yml
+name: cine
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12.16
+  - pinocchio=3.8.0
+  - pip

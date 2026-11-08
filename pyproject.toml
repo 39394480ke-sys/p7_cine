@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rebot-cine"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+# numpy comes with Pinocchio from environment.yml, so it is not listed here.
+dependencies = [
+    "pydantic==2.14.3",
+]
+
+[project.optional-dependencies]
+# Mac: pip install -e ".[computer]"
+computer = [
+    "scipy==1.18.1",
+    "fastapi==0.162.2",
+]
+# Raspberry Pi: pip install -e ".[pi]"
+pi = [
+    "fastapi==0.162.2",
+    "mujoco==3.17.0",
+    "motorbridge==0.5.6",
+]
+
+[tool.setuptools.packages.find]
+include = ["shared*", "computer*", "pi*"]
