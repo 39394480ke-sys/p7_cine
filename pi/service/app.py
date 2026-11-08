@@ -60,7 +60,7 @@ def create_app(driver_name: str) -> FastAPI:
     store = Store(DATA_DIR)
     config = store.robot_config()
     if driver_name == "real" and not config.calibrated:
-        raise SystemExit("机械臂配置还没在真机上标定（calibrated=false），只能用 --driver sim")
+        log.warning("机械臂配置还没标定（calibrated=false）：真机只能读数，不能使能")
     executor = Executor(driver_name, config, store.camera(store.active_camera_name()))
 
     control: dict[str, Conn] = {}  # client_id -> current control connection

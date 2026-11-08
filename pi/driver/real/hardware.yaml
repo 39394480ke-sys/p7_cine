@@ -1,0 +1,18 @@
+# Damiao motors of the real arm. Read only by pi/driver/real (data doc, section 9).
+# 6 motors, joint1-joint6; the gripper motor (motor7) is no longer on the bus.
+# Starting values from Rebot/reBotArm_control_py, branch dm-custom-gravity-comp, run on the real arm.
+
+port: /dev/serial/by-id/usb-HDSC_CDC_Device_00000000050C-if00  # Damiao USB2CAN on the Pi (dm-serial)
+baud: 921600
+
+# kp, kd: MIT tracking gains (hold, trajectories, teleop)
+# kd_free: damping while hand guiding (gravity compensation, kp = 0), N·m·s/rad
+# gravity_scale: the gravity feed-forward tau is multiplied by this before it is sent
+# zero_offset: motor reading at the joint's zero, rad (subtracted on read, added on send)
+joints:
+  - {name: joint1, motor_id: 0x01, feedback_id: 0x11, model: "4340P", kp: 120.0, kd: 8.0, kd_free: 1.0, gravity_scale: 1.0, zero_offset: 0.0}
+  - {name: joint2, motor_id: 0x02, feedback_id: 0x12, model: "4340P", kp: 120.0, kd: 8.0, kd_free: 1.0, gravity_scale: 0.92, zero_offset: 0.0}  # gravity measured 2026-11-01
+  - {name: joint3, motor_id: 0x03, feedback_id: 0x13, model: "4340P", kp: 120.0, kd: 8.0, kd_free: 1.0, gravity_scale: 1.0, zero_offset: 0.0}
+  - {name: joint4, motor_id: 0x04, feedback_id: 0x14, model: "4310", kp: 18.0, kd: 2.0, kd_free: 1.0, gravity_scale: 1.0, zero_offset: 0.0}
+  - {name: joint5, motor_id: 0x05, feedback_id: 0x15, model: "4310", kp: 18.0, kd: 2.0, kd_free: 1.0, gravity_scale: 1.0, zero_offset: 0.0}
+  - {name: joint6, motor_id: 0x06, feedback_id: 0x16, model: "4310", kp: 18.0, kd: 2.0, kd_free: 1.0, gravity_scale: 1.0, zero_offset: 1.578}  # read 2026-11-08 with joint6 at zero

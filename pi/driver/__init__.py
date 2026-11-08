@@ -44,5 +44,7 @@ def make_driver(name: str) -> Driver:
 
         return SimDriver()
     if name == "real":
-        raise NotImplementedError("真机驱动在阶段 4 做")
+        from .real import RealDriver
+
+        return RealDriver()
     raise ValueError(f"unknown driver {name!r}, use sim or real")

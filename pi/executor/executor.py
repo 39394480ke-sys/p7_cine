@@ -188,6 +188,8 @@ class Executor:
             self.teleop_cmd = None
         elif t == CommandType.ENABLE:
             self._need_state(S.DISABLED)
+            if not self.driver.is_sim and not self.config.calibrated:
+                raise Rejected(ErrorCode.BAD_STATE, "配置还没标定，真机只能读数")
             self.driver.enable()
             self._hold(self.q_meas)
         elif t == CommandType.DISABLE:
