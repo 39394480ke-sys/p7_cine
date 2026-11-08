@@ -46,12 +46,16 @@ export function Monitor() {
     stream.current = null;
     if (!id) return;
     try {
+      // before camera permission the browser hides device ids: ask for any camera first
       const s = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: id === "default"
+          ? { width: { ideal: 1920 }, height: { ideal: 1080 } }
+          : { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       });
       stream.current = s;
       video.current!.srcObject = s;
       await listDevices(); // names appear only after permission is granted
+      setSrc(s.getVideoTracks()[0]?.getSettings().deviceId ?? id); // show the camera actually opened
     } catch {
       setError("打不开这个摄像头，检查浏览器的摄像头权限");
       setSrc("");
@@ -67,7 +71,8 @@ export function Monitor() {
         <label className="lbl" htmlFor="vsrc">视频源</label>
         <select id="vsrc" value={src} onChange={(e) => pick(e.target.value)}>
           <option value="">未选择</option>
-          {devices.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `摄像头 ${i + 1}`}</option>)}
+          {devices.every((d) => !d.deviceId) && <option value="default">默认摄像头（会请求权限）</option>}
+          {devices.filter((d) => d.deviceId).map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `摄像头 ${i + 1}`}</option>)}
         </select>
         <button className={`btn sm ${grid ? "on" : ""}`} type="button" onClick={() => set({ grid: !grid })}>九宫格</button>
         <button className={`btn sm ${cross ? "on" : ""}`} type="button" onClick={() => set({ cross: !cross })}>十字</button>
