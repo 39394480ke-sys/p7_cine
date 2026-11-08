@@ -37,6 +37,10 @@ class Driver(ABC):
     @abstractmethod
     def close(self) -> None: ...
 
+    def power_lost(self) -> bool:
+        """The motors lost power while enabled (E-stop, supply cut). Cleared by enable()."""
+        return False
+
 
 def make_driver(name: str) -> Driver:
     if name == "sim":

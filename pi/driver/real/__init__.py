@@ -8,6 +8,9 @@ hardware values are in hardware.yaml next to this file.
   guiding): kp = 0, kd = kd_free. tau is multiplied by each joint's gravity_scale.
 - zero_offset: the motor reading at the joint's zero; subtracted on read, added on send, so the
   zero stored in the motors is never changed.
+- Power loss while enabled (E-stop): motorbridge keeps returning the last reading, so it is
+  detected from two signs: all 6 readings frozen for STALE_TIME, or a motor that answered as
+  enabled now answering as disabled (it was powered up again).
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from .. import Driver
 
 HARDWARE = Path(__file__).resolve().parent / "hardware.yaml"
 FIRST_READ_TIMEOUT = 1.0  # s, every motor must have answered once by then
+STALE_TIME = 0.5  # s, all 6 readings unchanged this long while enabled = no power
+ENABLED, DISABLED_STATUS = 0x1, 0x0
 
 # Damiao status codes in the feedback frame (0 disabled, 1 enabled are normal)
 STATUS = {
@@ -51,6 +56,7 @@ class RealDriver(Driver):
         self.motors: list = []
         self.enabled = False
         self.send_errors: list[str] = []
+        self._reset_power_watch()
 
     def connect(self) -> None:
         from motorbridge import Controller  # only on the Pi
@@ -78,6 +84,7 @@ class RealDriver(Driver):
             time.sleep(0.02)
         self.ctrl.enable_all()
         self.enabled = True
+        self._reset_power_watch()
 
     def disable(self) -> None:
         self.enabled = False
@@ -104,8 +111,8 @@ class RealDriver(Driver):
         self._poll()
         q, dq, tau = np.zeros(6), np.zeros(6), np.zeros(6)
         errors, self.send_errors = self.send_errors, []
-        for i, m in enumerate(self.motors):
-            st = m.get_state()
+        states = [m.get_state() for m in self.motors]
+        for i, st in enumerate(states):
             name = self.joints[i]["name"]
             if st is None:
                 errors.append(f"{name} 没有反馈")
@@ -113,7 +120,37 @@ class RealDriver(Driver):
             q[i], dq[i], tau[i] = st.pos - self.zero_offset[i], st.vel, st.torq
             if st.status_code in STATUS:
                 errors.append(f"{name} {STATUS[st.status_code]}")
+        if self.enabled:
+            self._watch_power(states, errors)
         return JointState(stamp=time.monotonic(), q=q.tolist(), dq=dq.tolist(), tau=tau.tolist(), errors=errors)
+
+    def power_lost(self) -> bool:
+        return self._power_lost
+
+    def _reset_power_watch(self) -> None:
+        self._power_lost = False
+        self._seen_enabled = [False] * 6
+        self._last_states: list | None = None
+        self._frozen_since: float | None = None
+
+    def _watch_power(self, states: list, errors: list[str]) -> None:
+        now = time.monotonic()
+        for i, st in enumerate(states):
+            if st is None:
+                continue
+            if st.status_code == ENABLED:
+                self._seen_enabled[i] = True
+            elif st.status_code == DISABLED_STATUS and self._seen_enabled[i]:
+                self._power_lost = True
+                errors.append(f"{self.joints[i]['name']} 断过电，电机已失能")
+        if states == self._last_states:  # MotorState compares by value
+            self._frozen_since = self._frozen_since or now
+            if now - self._frozen_since >= STALE_TIME:
+                self._power_lost = True
+                errors.append(f"6 个电机的读数 {STALE_TIME:.1f} s 没有变化，可能断电")
+        else:
+            self._frozen_since = None
+        self._last_states = states
 
     def close(self) -> None:
         if self.ctrl is None:

@@ -231,8 +231,13 @@ class Executor:
             self._abort_playback()
         elif t == CommandType.ACK_FAULT:
             self._need_state(S.FAULT)
+            lost = self.fault is not None and self.fault.code == ErrorCode.POWER_LOSS
             self.fault = None
-            self._hold(self.q_meas)  # the sim never loses motor power
+            if lost:  # the motors were off: old commands are void, start again from DISABLED
+                self.driver.disable()
+                self._set_state(S.DISABLED)
+            else:
+                self._hold(self.q_meas)
         elif t == CommandType.CALIBRATE_PAYLOAD:
             raise Rejected(None, "负载校准在阶段 4 做，现在还不能用")
         else:
@@ -309,7 +314,8 @@ class Executor:
         self.q_meas = np.asarray(js.q)
         self.cam_se3 = self.arm.camera_se3(self.q_meas, self.camera)
         if js.errors and self.state not in (S.DISABLED, S.FAULT):
-            self._enter_fault(ErrorCode.MOTOR_FAULT, "；".join(js.errors))
+            code = ErrorCode.POWER_LOSS if self.driver.power_lost() else ErrorCode.MOTOR_FAULT
+            self._enter_fault(code, "；".join(js.errors))
         self._watch_owner()
 
         self.dq_cmd = np.zeros(6)
