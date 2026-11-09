@@ -11,7 +11,7 @@ export type Conn = "connecting" | "online" | "offline";
 export type Mode = "joint" | "ee" | "target";
 export type Frame = "camera" | "base";
 export type Source = "screen" | "pad" | null;
-export type Overlay = null | "disable" | "save" | "pad" | "settings";
+export type Overlay = null | "disable" | "save" | "pad" | "settings" | "library";
 export type ViewPreset = "reset" | "front" | "top" | "follow";
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
@@ -44,6 +44,7 @@ export interface State {
   cameras: CameraProfile[];
   keyposes: KeyPose[];
   projects: Project[]; // the Mac project cache (data/computer/projects/)
+  unsynced: string[]; // project ids changed since the last project sync
   cachedConfigVersion: number | null;
 
 
@@ -85,6 +86,7 @@ export const useStore = create<State>((set) => ({
   cameras: [],
   keyposes: [],
   projects: [],
+  unsynced: [],
   cachedConfigVersion: null,
 
 

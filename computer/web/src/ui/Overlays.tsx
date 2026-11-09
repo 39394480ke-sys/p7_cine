@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CameraLibrary } from "./CameraLibrary";
+import { Library } from "./compose/Library";
 import { useGates } from "./useGates";
 import { DEADZONE } from "../logic/gamepad";
 import { reconnect, run } from "../logic/link";
@@ -158,6 +159,7 @@ export function Overlays() {
       {overlay === "save" && <SaveDialog />}
       {overlay === "pad" && <PadDialog />}
       {overlay === "settings" && <SettingsDrawer />}
+      {overlay === "library" && <Library />}
       {toast && (
         <div role="status" style={{
           position: "fixed", left: "50%", bottom: 20, transform: "translateX(-50%)", zIndex: 50, maxWidth: "min(640px, calc(100% - 32px))",

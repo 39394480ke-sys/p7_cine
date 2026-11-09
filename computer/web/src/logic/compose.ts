@@ -8,7 +8,7 @@
 
 import { create } from "zustand";
 import type { Edge, Node, PlanResult, Project, Target } from "../contracts";
-import { planProject, saveProject } from "./local";
+import { deleteProject, planProject, saveProject } from "./local";
 import { useStore } from "./store";
 
 const PLAN_DELAY = 150; // ms after the last change
@@ -379,4 +379,71 @@ export function pausePlayback(): void {
 export function seek(t: number): void {
   const total = totalTime(get().plan) ?? 0;
   put({ playhead: Math.max(0, Math.min(total, t)), playing: 0, ghostQ: null, ghostKey: null });
+}
+
+// ── project library (6b) ────────────────────────────────────────────────
+
+/** base, or base（1）, base（2）… whichever no project has yet. */
+export function uniqueName(base: string): string {
+  const names = new Set([...useStore.getState().projects.map((p) => p.name), get().project?.name ?? ""]);
+  if (!names.has(base)) return base;
+  for (let n = 1; ; n++) if (!names.has(`${base}（${n}）`)) return `${base}（${n}）`;
+}
+
+/** A copy under a new id; it is saved to the Mac cache and opened when `open` is set. */
+async function saveCopy(p: Project, name: string, open: boolean): Promise<boolean> {
+  const copy: Project = { ...structuredClone(p), id: uid(), name, updated_at: new Date().toISOString() };
+  const saved = await saveProject(copy);
+  if (saved && open) openProject(saved);
+  return !!saved;
+}
+
+export const copyProject = (p: Project) => saveCopy(p, uniqueName(`${p.name} 副本`), false);
+
+export async function saveAs(name: string): Promise<boolean> {
+  const p = get().project;
+  return p ? saveCopy(p, uniqueName(name), true) : false;
+}
+
+export async function renameProject(p: Project, name: string): Promise<void> {
+  if (get().project?.id === p.id) {
+    edit((d) => { d.name = name; });
+    await save();
+  } else {
+    await saveProject({ ...p, name });
+  }
+}
+
+export async function removeProject(id: string): Promise<void> {
+  if (!(await deleteProject(id))) return;
+  if (get().project?.id === id) openProject(null);
+}
+
+/** Import a project file: a duplicate id becomes a new project named …（1） (user doc, 保存和同步). */
+export async function importProject(text: string): Promise<void> {
+  const toast = useStore.getState().showToast;
+  let p: Project;
+  try {
+    p = JSON.parse(text) as Project;
+    if (typeof p.id !== "string" || typeof p.name !== "string" || !p.camera || !Array.isArray(p.nodes ?? [])) throw new Error();
+  } catch {
+    return toast("这不是工程文件");
+  }
+  const taken = useStore.getState().projects.some((x) => x.id === p.id) || get().project?.id === p.id;
+  if (taken) p = { ...p, id: uid(), name: uniqueName(p.name) };
+  const saved = await saveProject(p);
+  if (!saved) return; // the service said why (e.g. the file does not match the project format)
+  openProject(saved);
+  toast(taken ? `已作为新工程导入：${saved.name}` : `已导入：${saved.name}`, false);
+}
+
+export function exportProject(): void {
+  const p = get().project;
+  if (!p) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${p.name}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

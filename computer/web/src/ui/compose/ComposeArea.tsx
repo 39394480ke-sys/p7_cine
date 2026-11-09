@@ -1,10 +1,13 @@
 // The "编排" tab: project bar on top, canvas with its panel in the middle, timeline below.
-// The project library itself (search, save as, copy, rename, delete, import, export, sync) is 6b;
-// here there is just open, new, rename, the project's camera, and save to the Mac cache.
+// Project bar (user doc, 编排页): new, 工程库 (Library.tsx), name, the project's camera, save as,
+// import, export, 同步工程, undo/redo, save state.
 
 import { ReactFlowProvider } from "@xyflow/react";
-import { useEffect, useState } from "react";
-import { edit, isDirty, newProject, openProject, redo, removeSelected, save, undo, useCompose } from "../../logic/compose";
+import { useEffect, useRef, useState } from "react";
+import {
+  edit, exportProject, importProject, isDirty, newProject, redo, removeSelected, save, saveAs, undo, useCompose,
+} from "../../logic/compose";
+import { syncProjects } from "../../logic/local";
 import { useStore } from "../../logic/store";
 import { Canvas } from "./Canvas";
 import { Inspector } from "./Inspector";
@@ -40,11 +43,14 @@ function useComposeKeys() {
   }, []);
 }
 
-/** Mounted by Lower, so it keeps saving while the "找机位" tab is shown. */
+/** Mounted by Lower, so it keeps saving while the "找机位" tab is shown. Closing or reloading the
+ * page with unsaved changes asks first. */
 export function useAutosave() {
   useEffect(() => {
     const id = setInterval(() => { if (isDirty(useCompose.getState())) void save(); }, AUTOSAVE);
-    return () => clearInterval(id);
+    const warn = (e: BeforeUnloadEvent) => { if (isDirty(useCompose.getState())) e.preventDefault(); };
+    addEventListener("beforeunload", warn);
+    return () => { clearInterval(id); removeEventListener("beforeunload", warn); };
   }, []);
 }
 
@@ -53,30 +59,39 @@ function ProjectBar() {
   const dirty = useCompose(isDirty);
   const canUndo = useCompose((s) => s.past.length > 0);
   const canRedo = useCompose((s) => s.future.length > 0);
-  const projects = useStore((s) => s.projects);
   const cameras = useStore((s) => s.cameras);
+  const unsynced = useStore((s) => s.unsynced);
+  const online = useStore((s) => s.conn === "online");
   const mounted = useStore((s) => s.status?.camera.name ?? null);
+  const set = useStore((s) => s.set);
   const [name, setName] = useState(project?.name ?? "");
+  const [syncing, setSyncing] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
   useEffect(() => setName(project?.name ?? ""), [project?.name]);
 
-  const open = (id: string) => {
-    if (isDirty(useCompose.getState()) && !confirm("当前工程还没保存，换工程会丢掉修改。继续？")) return;
-    openProject(projects.find((p) => p.id === id) ?? null);
-  };
-  const list = project && !projects.some((p) => p.id === project.id) ? [...projects, project] : projects;
   const camName = project?.camera.name;
   const mismatch = !!project && !!mounted && camName !== mounted;
+  const state = !project ? "" : dirty ? "未保存" : unsynced.includes(project.id) ? "未同步" : "已同步";
+  const sync = async () => {
+    if (isDirty(useCompose.getState()) && !(await save())) return;
+    setSyncing(true);
+    await syncProjects();
+    setSyncing(false);
+  };
 
   return (
     <div className="row" style={{ flex: "none", flexWrap: "wrap", padding: "8px 12px", borderBottom: "1px solid var(--line)" }}>
-      <select aria-label="打开工程" value={project?.id ?? ""} onChange={(e) => e.target.value && open(e.target.value)} style={{ height: 30 }}>
-        <option value="">打开工程…</option>
-        {list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
       <button className="btn sm" type="button" onClick={() => {
         if (isDirty(useCompose.getState()) && !confirm("当前工程还没保存，新建会丢掉修改。继续？")) return;
         newProject();
       }}>新建</button>
+      <button className="btn sm" type="button" onClick={() => set({ overlay: "library" })}>工程库</button>
+      <button className="btn sm" type="button" onClick={() => file.current?.click()}>导入</button>
+      <input ref={file} type="file" accept=".json,application/json" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (f) await importProject(await f.text());
+      }} />
       {project && (
         <>
           <span className="sep" />
@@ -94,11 +109,18 @@ function ProjectBar() {
             {cameras.map((c) => <option key={c.name} value={c.name}>{c.name === "none" ? "无相机" : c.name}</option>)}
           </select>
           {mismatch && <span style={{ fontSize: "var(--fs-sm)", color: "var(--warn)" }}>和当前挂载的不一样，不能下发</span>}
+          <button className="btn sm" type="button" onClick={() => {
+            const n = prompt("另存为", `${project.name} 副本`);
+            if (n?.trim()) void saveAs(n.trim());
+          }}>另存为</button>
+          <button className="btn sm" type="button" onClick={exportProject}>导出</button>
           <span className="grow" />
           <button className="btn sm ghost" type="button" disabled={!canUndo} title="撤销 ⌘Z" onClick={undo}>撤销</button>
           <button className="btn sm ghost" type="button" disabled={!canRedo} title="重做 ⇧⌘Z" onClick={redo}>重做</button>
-          <span className="lbl" style={{ color: dirty ? "var(--warn)" : "var(--text-dim)" }}>{dirty ? "未保存" : "已保存"}</span>
+          <span className="lbl" style={{ color: state === "已同步" ? "var(--text-dim)" : "var(--warn)" }}>{state}</span>
           <button className="btn sm" type="button" disabled={!dirty} title="保存到本机 ⌘S" onClick={() => void save()}>保存</button>
+          <button className="btn sm" type="button" disabled={!online || syncing} title={online ? "和树莓派对一次工程" : "要连着树莓派"}
+            onClick={sync}>{syncing ? "同步中…" : "同步工程"}</button>
         </>
       )}
     </div>

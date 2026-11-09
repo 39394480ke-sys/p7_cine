@@ -1,10 +1,12 @@
 // Lower half: tab row with the execution controls, then "找机位" or "编排" (stage 6).
 
+import { useState } from "react";
 import { TeleopArea } from "./Teleop";
 import { useGates } from "./useGates";
 import { ComposeArea, useAutosave } from "./compose/ComposeArea";
 import { totalTime, useCompose } from "../logic/compose";
 import { run } from "../logic/link";
+import { deleteKeypose, renameKeypose } from "../logic/local";
 import { useStore } from "../logic/store";
 
 function nodeName(id: string) {
@@ -82,6 +84,19 @@ function KeyPoses() {
   const set = useStore((s) => s.set);
   const tab = useStore((s) => s.tab);
   const ghost = useCompose((s) => s.ghostKey);
+  const online = useStore((s) => s.conn === "online");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const selected = poses.find((p) => p.id === ghost);
+  const rename = async () => {
+    const n = renaming?.trim();
+    setRenaming(null);
+    if (selected && n && n !== selected.name) await renameKeypose(selected, n);
+  };
+  const remove = async () => {
+    if (!selected) return;
+    if (!confirm(`删除关键姿态"${selected.name}"？\n用过它的工程不受影响：节点里存的是当时的关节角和位姿。`)) return;
+    if (await deleteKeypose(selected.id)) useCompose.setState({ ghostQ: null, ghostKey: null });
+  };
   return (
     <div className="card" style={{ flex: "1 1 220px", maxWidth: 260, display: "flex", flexDirection: "column", gap: 10, padding: 12, minHeight: 0 }}>
       <b>关键姿态</b>
@@ -100,10 +115,24 @@ function KeyPoses() {
             style={{ height: 36, flex: "none", display: "flex", alignItems: "center", gap: 10, padding: "0 10px", borderRadius: "var(--r-sm)",
               background: ghost === p.id ? "var(--selected)" : "#202428", cursor: tab === "compose" ? "grab" : "pointer" }}>
             <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{String(i + 1).padStart(2, "0")}</span>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+            {renaming !== null && ghost === p.id ? (
+              <input className="txt" aria-label="关键姿态新名字" autoFocus value={renaming} style={{ height: 26, flex: 1, minWidth: 0 }}
+                onClick={(e) => e.stopPropagation()} onChange={(e) => setRenaming(e.target.value)} onBlur={rename}
+                onKeyDown={(e) => { if (e.key === "Enter") void rename(); if (e.key === "Escape") setRenaming(null); }} />
+            ) : (
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+            )}
           </div>
         ))}
       </div>
+      {selected && (
+        <div className="row" style={{ gap: 6 }}>
+          <button className="btn sm" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : "要连着树莓派"}
+            onClick={() => setRenaming(selected.name)}>重命名</button>
+          <button className="btn sm outline-danger" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : "要连着树莓派"}
+            onClick={remove}>删除</button>
+        </div>
+      )}
     </div>
   );
 }
