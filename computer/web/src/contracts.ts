@@ -24,6 +24,7 @@ export type ErrorCode =
   | "WORKSPACE"
   | "BAD_CANVAS"
   | "DEGENERATE"
+  | "COLLISION"
   | "VERSION_MISMATCH"
   | "DT_MISMATCH"
   | "VEL_LIMIT"

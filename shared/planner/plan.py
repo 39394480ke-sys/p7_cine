@@ -13,6 +13,7 @@ from shared.validation import ArmModel, check_joint_limits, check_trajectory
 from shared.validation.trajectory_check import REST_PAD
 
 from .canvas import Chain, order_chain
+from .collision import check_indices, checker
 from .paths import (R_EFF, EdgePath, MovePath, camera_tangent, edge_path, joint_samples, linear_pose,
                     linear_targets, orbit_check, orbit_pose, orbit_targets, spline_targets, track)
 from .timing import TimeLaw
@@ -82,6 +83,7 @@ def plan(project: Project, config: RobotConfig, camera: CameraProfile, arm: ArmM
     sections: list[Section] = []
     intervals: list[Interval] = []
     node_times: list[NodeTime] = []
+    edge_spans: list[tuple[str, float, float]] = []  # edge id, start and end time on the trajectory
 
     def dwell(i: int) -> None:
         n = chain.nodes[i]
@@ -118,6 +120,7 @@ def plan(project: Project, config: RobotConfig, camera: CameraProfile, arm: ArmM
             intervals.append(Interval(from_=e.from_, to=e.to, duration=float(final[j]),
                                       min_duration=float(durations[j] * k), length=float(move_paths[j].length)))
             node_times.append(NodeTime(node_id=e.to, time=float(t0 + law.T[j + 1])))
+            edge_spans.append((e.id, float(t0 + law.T[j]), float(t0 + law.T[j + 1])))
         dwell(b)
 
     q_arr = np.asarray(q_traj)
@@ -127,6 +130,13 @@ def plan(project: Project, config: RobotConfig, camera: CameraProfile, arm: ArmM
     v = check_trajectory(traj, config, camera, arm)
     if v:
         issues.append(Issue(code=v.code, message=v.message, time=v.time))
+    node_idx = {int(round(nt.time / dt)): nt.node_id for nt in node_times}
+    hit = checker().check(q_arr, check_indices(len(q_arr), dt, node_idx))
+    if hit:
+        t = hit.index * dt
+        node_id = node_idx.get(hit.index)
+        edge_id = None if node_id else next((e for e, a, b in edge_spans if a - 1e-9 <= t <= b + 1e-9), None)
+        issues.append(Issue(code=ErrorCode.COLLISION, message=hit.message(dt), time=t, node_id=node_id, edge_id=edge_id))
     return PlanResult(ok=not issues, trajectory=None if issues else traj, intervals=intervals,
                       node_times=node_times, nodes=solutions, preview=_preview(q_arr, dt, arm, camera),
                       issues=issues)
