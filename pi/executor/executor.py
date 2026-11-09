@@ -83,9 +83,15 @@ class Executor:
         self.tau_meas = np.zeros(6)
         self.calib: dict | None = None  # payload calibration in progress
         self.calib_result: CalibResult | None = None
-        self.pending_camera: CameraProfile | None = None  # calibrated profile, applied once back at rest
-        # set by the service: (camera, samples, mass, com, rms, ok) -> saved profile or None
-        self.on_payload: Callable[..., CameraProfile | None] | None = None
+        # fitted payload of this calibration, saved and applied only once back at rest (data doc, 负载校准)
+        self.candidate: dict | None = None  # {"camera", "mass", "com", "rms", "log"}
+        # set by the service:
+        #   on_payload(camera, samples, mass, com, rms, status) -> raw-data log path (written at the fit)
+        #   save_payload(camera, mass, com) -> the saved profile (version + 1); raises when it fails
+        #   note_payload(log path, status): record in the log whether the result was applied
+        self.on_payload: Callable[..., str | None] | None = None
+        self.save_payload: Callable[..., CameraProfile] | None = None
+        self.note_payload: Callable[[str, str], None] | None = None
         self.overruns = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -264,6 +270,7 @@ class Executor:
         elif t == CommandType.CALIBRATE_PAYLOAD:
             self._need_state(S.HOLD)
             poses = [np.asarray(p, dtype=float) for p in self.config.payload_calib_q]
+            self._drop_candidate("开始了新的校准")
             self.calib = {"poses": poses, "i": 0, "phase": "move", "t": 0.0, "q": [], "tau": [], "samples": []}
             self.calib_result = None
             self._start_move(S.CALIBRATING, poses[0])
@@ -389,20 +396,19 @@ class Executor:
     def _cycle_calibrating(self) -> JointCommand:
         """Move to each calibration pose, settle, sample the torques; then fit and go back to rest."""
         c, m = self.calib, self.motion
-        if self.braking or c is None:  # pause or abort: stop, hold, drop the samples
+        if self.braking or c is None:  # pause, abort or owner gone: stop, hold, drop samples and candidate
             m.step_velocity(np.zeros(6))
             if m.stopped():
                 self.calib = None
+                self._drop_candidate("回零途中停下")
                 self._hold(m.q)
             return self._track(m.q, m.dq)
         now = time.monotonic()
         if c["phase"] in ("move", "return"):
             if not m.step_to(self.move_target):
                 return self._track(m.q, m.dq)
-            if c["phase"] == "return":  # back at rest: take the new camera, then hold
-                if self.pending_camera is not None:
-                    self._apply_config(self.config, self.pending_camera)
-                    self.pending_camera = None
+            if c["phase"] == "return":  # back at rest: save and take the new camera, then hold
+                self._apply_candidate()
                 self.calib = None
                 self._hold(self.move_target)
                 return self._track(self.hold_q, np.zeros(6))
@@ -420,6 +426,8 @@ class Executor:
                 else:
                     self._finish_calibration()
                     self.move_target, c["phase"] = np.asarray(self.config.parking_q, dtype=float), "return"
+        if c["phase"] == "return":  # the cycle that turns back to rest: the smoother's output, never the target
+            return self._track(m.q, m.dq)
         return self._track(self.move_target if c["phase"] != "move" else m.q, np.zeros(6))
 
     def _finish_calibration(self) -> None:
@@ -438,18 +446,61 @@ class Executor:
             elif cam.mass_measured and abs(mass - cam.mass_measured) > CALIB_MASS_TOL * cam.mass_measured:
                 why = f"算出 {mass:.3f} kg，和电子秤的 {cam.mass_measured:.3f} kg 相差超过 20%"
         ok = not why
-        saved = None
-        if self.on_payload is not None:
-            saved = self.on_payload(cam.name, samples, mass, com, rms, ok and cam.name != NO_CAMERA)
+        candidate = ok and cam.name != NO_CAMERA
+        status = "candidate" if candidate else ("measured only" if cam.name == NO_CAMERA else "failed")
+        log_path = self.on_payload(cam.name, samples, mass, com, rms, status) if self.on_payload else None
         if cam.name == NO_CAMERA:
             message = f"无相机：只测量，没有保存（拟合出 {mass:.3f} kg，残差 {rms:.2f} N·m）"
         elif ok:
-            message = f"校准成功：{mass:.3f} kg，残差 {rms:.2f} N·m"
-            self.pending_camera = saved
+            message = f"拟合完成，回到零点后保存：{mass:.3f} kg，残差 {rms:.2f} N·m"
+            self.candidate = {"camera": cam.name, "mass": mass, "com": com, "rms": rms, "log": log_path}
         else:
             message = f"校准失败，结果没有保存：{why}"
         log.info("负载校准 %s：%s", cam.name, message)
         self.calib_result = CalibResult(camera=cam.name, ok=ok, message=message, mass=mass, com=com, rms=rms)
+
+    def _apply_candidate(self) -> None:
+        """Back at rest after a calibration: save the candidate (version + 1), take it, then report success."""
+        c, self.candidate = self.candidate, None
+        if c is None:
+            return
+        if c["camera"] != self.camera.name:  # not this camera any more: never apply it
+            self.candidate = c
+            self._drop_candidate("挂载的相机已经换了")
+            return
+        try:
+            if self.save_payload is None:
+                raise RuntimeError("没有保存回调")
+            profile = self.save_payload(c["camera"], c["mass"], c["com"])
+            self._apply_config(self.config, profile)
+        except Exception as e:
+            log.error("负载校准结果保存或换上失败：%s", e)
+            self._note(c, f"failed to apply: {e}")
+            self.calib_result = CalibResult(camera=c["camera"], ok=False, message=f"校准结果保存或换上失败：{e}",
+                                            mass=c["mass"], com=c["com"], rms=c["rms"])
+            return
+        self._note(c, "applied")
+        log.info("负载校准 %s：已保存并换上", c["camera"])
+        self.calib_result = CalibResult(camera=c["camera"], ok=True,
+                                        message=f"校准成功：{c['mass']:.3f} kg，残差 {c['rms']:.2f} N·m",
+                                        mass=c["mass"], com=c["com"], rms=c["rms"])
+
+    def _drop_candidate(self, why: str) -> None:
+        """Calibration left before arriving back at rest: the old camera profile stays."""
+        c, self.candidate = self.candidate, None
+        if c is None:
+            return
+        log.info("负载校准 %s：%s，结果没有套用", c["camera"], why)
+        self._note(c, f"dropped: {why}")
+        self.calib_result = CalibResult(camera=c["camera"], ok=False, message=f"{why}，结果没有套用",
+                                        mass=c["mass"], com=c["com"], rms=c["rms"])
+
+    def _note(self, c: dict, status: str) -> None:
+        if self.note_payload and c.get("log"):
+            try:
+                self.note_payload(c["log"], status)
+            except Exception as e:  # the log is only a record; never let it break the control loop
+                log.warning("写校准日志失败：%s", e)
 
     def _cycle_p2p(self) -> JointCommand | None:
         m = self.motion
@@ -533,6 +584,8 @@ class Executor:
 
     def _enter_fault(self, code: ErrorCode, message: str) -> None:
         log.error("故障 %s：%s", code, message)
+        self.calib = None
+        self._drop_candidate("出了故障")
         self.fault = Fault(code=code, message=message)
         self.hold_q = self.q_meas.copy()
         self.braking = False

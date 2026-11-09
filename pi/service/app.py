@@ -65,21 +65,31 @@ def create_app(driver_name: str) -> FastAPI:
         log.warning("机械臂配置还没标定（calibrated=false）：真机只能读数，不能使能")
     executor = Executor(driver_name, config, store.camera(store.active_camera_name()))
 
-    def on_payload(name, samples, mass, com, rms, save) -> CameraProfile | None:
-        """End of a payload calibration (executor thread): keep the raw data, save the result."""
+    def on_payload(name, samples, mass, com, rms, status) -> str:
+        """A payload fit (executor thread): keep the raw data; nothing is saved to the camera yet."""
         logs = DATA_DIR / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         raw = {"camera": name, "driver": driver_name, "samples": samples, "mass": mass, "com": com, "rms": rms,
-               "saved": save}
+               "status": status}
         path = logs / f"payload_calib_{time.strftime('%Y%m%d_%H%M%S')}.json"
         path.write_text(json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8")
-        if not save:
-            return None
+        return str(path)
+
+    def save_payload(name, mass, com) -> CameraProfile:
+        """Back at rest after a calibration: the candidate becomes the camera's profile (version + 1)."""
         profile = store.camera(name).model_copy(
             update={"mass": mass, "com": com, "calibrated_at": datetime.now(timezone.utc)})
-        return store.save_camera(profile)  # version + 1
+        return store.save_camera(profile)
+
+    def note_payload(path, status) -> None:
+        p = Path(path)
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw["status"] = status
+        p.write_text(json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8")
 
     executor.on_payload = on_payload
+    executor.save_payload = save_payload
+    executor.note_payload = note_payload
 
     control: dict[str, Conn] = {}  # client_id -> current control connection
     teleop: dict[str, WebSocket] = {}  # client_id -> current teleop connection
