@@ -5,7 +5,7 @@
 // - stick and slider values live here too, so the gamepad can move the on-screen knobs.
 
 import { create } from "zustand";
-import type { CameraProfile, KeyPose, PlanResult, Project, RobotStatus } from "../contracts";
+import type { CameraProfile, KeyPose, Project, RobotStatus } from "../contracts";
 
 export type Conn = "connecting" | "online" | "offline";
 export type Mode = "joint" | "ee" | "target";
@@ -43,14 +43,9 @@ export interface State {
   status: RobotStatus | null;
   cameras: CameraProfile[];
   keyposes: KeyPose[];
-  projects: Project[]; // stage 5: hand-written files in data/computer/projects/
+  projects: Project[]; // the Mac project cache (data/computer/projects/)
   cachedConfigVersion: number | null;
 
-  // execution (stage 5)
-  projectId: string | null;
-  plan: PlanResult | null;
-  planning: boolean;
-  uploadedId: string | null; // trajectory id the Pi accepted
 
   // page state
   tab: "find" | "compose";
@@ -92,10 +87,6 @@ export const useStore = create<State>((set) => ({
   projects: [],
   cachedConfigVersion: null,
 
-  projectId: null,
-  plan: null,
-  planning: false,
-  uploadedId: null,
 
   tab: "find",
   mode: "ee",

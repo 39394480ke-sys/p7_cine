@@ -105,3 +105,24 @@ export async function planProject(project: Project): Promise<PlanResult | null> 
     return null;
   }
 }
+
+/** Save a project to the Mac cache (offline too); returns it with the new updated_at. */
+export async function saveProject(project: Project): Promise<Project | null> {
+  try {
+    const r = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(project),
+    });
+    if (!r.ok) {
+      const b = await r.json().catch(() => ({}));
+      useStore.getState().showToast(typeof b.detail === "string" ? b.detail : `保存失败（${r.status}）`);
+      return null;
+    }
+    const saved = (await r.json()) as Project;
+    const st = useStore.getState();
+    st.set({ projects: [...st.projects.filter((x) => x.id !== saved.id), saved] });
+    return saved;
+  } catch {
+    useStore.getState().showToast("本地服务没有回应，没保存");
+    return null;
+  }
+}

@@ -1,4 +1,4 @@
-// 3D view: the arm from the URDF, following the measured joints (smoothed per frame, logic/smooth.ts), plus the camera
+// 3D view (the 编排 tab adds route, nodes, targets, problems and a ghost arm: compose/Overlay3D.tsx): the arm from the URDF, following the measured joints (smoothed per frame, logic/smooth.ts), plus the camera
 // frustum (from RobotStatus.camera_pose) and the target-lock point. The robot works in Z-up
 // metres; the scene camera uses Z as up too, so no conversion is needed.
 
@@ -10,6 +10,7 @@ import URDFLoader, { type URDFRobot } from "urdf-loader";
 import { shownNow } from "../logic/smooth";
 import { pointAhead } from "../logic/teleop";
 import { type ViewPreset, useStore } from "../logic/store";
+import { ComposeOverlay } from "./compose/Overlay3D";
 
 const URDF_URL = "/static/robot/urdf/ReBot_Arm_DM_custom_cine.urdf";
 const FRUSTUM_LEN = 0.22; // m
@@ -136,6 +137,7 @@ export function View3D() {
   const frustum = useStore((s) => s.frustum);
   const mode = useStore((s) => s.mode);
   const target = useStore((s) => s.target);
+  const tab = useStore((s) => s.tab);
   const set = useStore((s) => s.set);
   const showTarget = mode === "target" && target !== null;
   const preset = (p: ViewPreset) => set({ view: { preset: p, n: useStore.getState().view.n + 1 } });
@@ -160,6 +162,7 @@ export function View3D() {
           </group>
           <axesHelper args={[0.15]} />
           <Robot />
+          <ComposeOverlay />
           {frustum && <Frustum />}
           {showTarget && <TargetPoint at={target!} />}
           <OrbitControls makeDefault target={PRESETS.reset.at} />
@@ -168,6 +171,7 @@ export function View3D() {
         <div className="mono" style={{ position: "absolute", left: 12, bottom: 10, display: "flex", gap: 14, fontSize: "var(--fs-xs)", color: "var(--text-dim)", pointerEvents: "none" }}>
           {frustum && <span className="row" style={{ gap: 6 }}><i style={{ width: 12, height: 2, background: "var(--accent)", display: "block" }} />相机视锥</span>}
           {showTarget && <span className="row" style={{ gap: 6 }}><i style={{ width: 8, height: 8, borderRadius: 4, background: "var(--warn)", display: "block" }} />目标点</span>}
+          {tab === "compose" && <span className="row" style={{ gap: 6 }}><i style={{ width: 14, height: 3, background: "linear-gradient(90deg,#3f7f8f,#e8b65a)", display: "block" }} />规划路线（慢 → 快）</span>}
         </div>
       </div>
     </section>

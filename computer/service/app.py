@@ -7,6 +7,7 @@
 - /api/robot_config, /api/cameras, /api/keyposes   read the cache
 - PUT / DELETE /api/cameras/{name}   change the camera library on the Pi, then sync
 - /api/projects        read the project cache (stage 5: hand-written files in data/computer/projects/)
+- PUT /api/projects/{id}   save a project to the Mac cache, offline too (stage 6)
 - POST /api/plan       Project → PlanResult (shared/planner), with the cached config and camera
 
 The local service never moves the arm: commands, teleop and status go straight between the
@@ -20,9 +21,10 @@ import logging
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter
@@ -58,6 +60,15 @@ def load_settings() -> Settings:
 def create_app() -> FastAPI:
     store = Store(DATA_DIR)
     app = FastAPI(title="reBot_cine Mac")
+
+    @app.middleware("http")
+    async def no_stale_page(request: Request, call_next):
+        """The browser must recheck the page itself after every build, or it keeps an old copy that
+        points at the old script. Built scripts have the content hash in their name and may be cached."""
+        response = await call_next(request)
+        if not request.url.path.startswith("/assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     def pi_get(path: str):
         s = load_settings()
@@ -136,6 +147,13 @@ def create_app() -> FastAPI:
     @app.get("/api/projects")
     def get_projects() -> list[Project]:
         return store.projects()
+
+    @app.put("/api/projects/{project_id}")
+    def put_project(project_id: str, project: Project) -> Project:
+        """Save to the Mac cache only; "同步工程" takes it to the Pi (data doc, section 七)."""
+        if project.id != project_id:
+            raise HTTPException(400, "工程 id 和地址里的不一致")
+        return store.save_project(project.model_copy(update={"updated_at": datetime.now(timezone.utc)}))
 
     arm_lock = threading.Lock()  # ArmModel is not thread-safe; FastAPI runs these in a thread pool
     arm_cache: dict[str, ArmModel] = {}
