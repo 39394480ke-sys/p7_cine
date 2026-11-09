@@ -15,6 +15,10 @@ from shared.contracts import CameraProfile, Pose, Quat, RobotConfig
 
 ROBOT_DIR = Path(__file__).resolve().parents[1] / "robot"
 TOOL0 = "tool0"
+# Payload fit: joints whose static friction gets a constant per run of poses where they stay put,
+# and how far (rad) a joint may differ between two poses and still count as not moved.
+FRICTION_CONST_JOINTS = (1, 2)
+FRICTION_RUN_TOL = 0.02
 
 
 def pose_to_se3(pose: Pose) -> pin.SE3:
@@ -142,14 +146,28 @@ class ArmModel:
         """Least-squares payload from measured holding torques at several poses.
 
         Returns mass (kg), centre of mass relative to tool0 (m) and the RMS of the fit
-        residual (N·m). The arm's own gravity (no camera) is taken off first.
+        residual over j2–j6 (N·m). The arm's own gravity (no camera) is taken off first.
+
+        j2 and j3 get one extra constant for each run of consecutive poses in which that joint
+        did not move: static friction holds a fixed torque there that would otherwise read as
+        payload. j1 (vertical axis, friction only) is left out.
         """
-        rows = [self.payload_regressor(q) for q in qs]
+        qs = [np.asarray(q, dtype=float) for q in qs]
+        consts = []  # one column per (joint, run of poses where it stayed put), 6 rows per pose
+        for j in FRICTION_CONST_JOINTS:
+            col = np.zeros((len(qs), 6))
+            for k, q in enumerate(qs):
+                if k and abs(q[j] - qs[k - 1][j]) > FRICTION_RUN_TOL:
+                    consts.append(col)
+                    col = np.zeros((len(qs), 6))
+                col[k, j] = 1.0
+            consts.append(col)
+        rows = [np.column_stack([self.payload_regressor(q)] + [c[k] for c in consts]) for k, q in enumerate(qs)]
         rest = [np.asarray(t, dtype=float) - np.asarray(self.arm_gravity_torque(q)) for q, t in zip(qs, taus)]
-        y_mat, y = np.vstack(rows), np.concatenate(rest)
+        y_mat, y = np.vstack([r[1:] for r in rows]), np.concatenate([r[1:] for r in rest])
         x, *_ = np.linalg.lstsq(y_mat, y, rcond=None)
         mass = float(x[0])
-        com = [float(v) for v in (x[1:] / mass)] if abs(mass) > 1e-6 else [0.0, 0.0, 0.0]
+        com = [float(v) for v in (x[1:4] / mass)] if abs(mass) > 1e-6 else [0.0, 0.0, 0.0]
         rms = float(np.sqrt(np.mean((y_mat @ x - y) ** 2)))
         return mass, com, rms
 
