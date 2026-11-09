@@ -10,6 +10,7 @@ The executor never reads files: the service hands it the RobotConfig and CameraP
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from typing import Callable
@@ -37,7 +38,7 @@ from shared.contracts import (
 )
 from shared.validation import ArmModel, check_trajectory, se3_to_pose
 
-from .motion import JointMotion, Playback, brake_for_limits, scaled_limits
+from .motion import JointMotion, Playback, SplinePath, brake_for_limits, scaled_limits
 from .teleop import Teleop
 
 log = logging.getLogger("executor")
@@ -92,6 +93,12 @@ class Executor:
         self.on_payload: Callable[..., str | None] | None = None
         self.save_payload: Callable[..., CameraProfile] | None = None
         self.note_payload: Callable[[str, str], None] | None = None
+        self._uploaded_path = None
+        self._rate_job = None
+        self._rate_wake = threading.Event()
+        self._rate_worker_thread = None
+        self.rate_replans = 0
+        self.rate_build_seconds = []
         self.overruns = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -107,11 +114,16 @@ class Executor:
             self._set_state(S.DISABLED)
         except Exception as e:  # stays DISCONNECTED
             log.error("驱动连接失败：%s", e)
+        self._rate_worker_thread = threading.Thread(target=self._rate_worker, name="rate-planner", daemon=True)
+        self._rate_worker_thread.start()
         self._thread = threading.Thread(target=self._run, name="executor", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._rate_wake.set()
+        if self._rate_worker_thread:
+            self._rate_worker_thread.join(timeout=1.0)
         if self._thread:
             self._thread.join(timeout=1.0)
         self.driver.close()
@@ -140,12 +152,35 @@ class Executor:
 
     def handle(self, client_id: str, cmd: Command) -> CommandResult:
         """Commands that only touch the executor (not set_camera / save_keypose)."""
+        if cmd.type == CommandType.UPLOAD:
+            return self._upload(client_id, cmd)
         with self.lock:
             try:
                 message = self._handle(client_id, cmd)
                 return CommandResult(request_id=cmd.request_id, ok=True, message=message or "")
             except Rejected as r:
                 return CommandResult(request_id=cmd.request_id, ok=False, error_code=r.code, message=r.message)
+
+    def _upload(self, client_id, cmd):
+        try:
+            with self.lock:
+                self._need_owner(client_id)
+                self._need_state(S.HOLD)
+                config, camera = self.config, self.camera
+            # Own model: the normal check_arm may otherwise be shared by uploads.
+            problem = check_trajectory(cmd.payload, config, camera, ArmModel(config))
+            if problem:
+                raise Rejected(problem.code, problem.message)
+            path = SplinePath(cmd.payload.q, cmd.payload.dt)
+            with self.lock:
+                self._need_owner(client_id)
+                self._need_state(S.HOLD)
+                if config is not self.config or camera is not self.camera:
+                    raise Rejected(ErrorCode.VERSION_MISMATCH, "配置已经改变，请重新上传")
+                self.traj, self._uploaded_path = cmd.payload, path
+            return CommandResult(request_id=cmd.request_id, ok=True, message="轨迹复核通过，样条已准备")
+        except Rejected as exc:
+            return CommandResult(request_id=cmd.request_id, ok=False, error_code=exc.code, message=exc.message)
 
     def set_camera(self, client_id: str, camera: CameraProfile) -> None:
         """set_camera command. Raises Rejected."""
@@ -230,18 +265,12 @@ class Executor:
             self._need_state(S.GRAVITY_COMP)
             self._hold(self.q_meas)
         elif t == CommandType.UPLOAD:
-            self._need_state(S.HOLD)
-            v = check_trajectory(cmd.payload, self.config, self.camera, self.check_arm)
-            if v:
-                raise Rejected(v.code, v.message)
-            self.traj = cmd.payload
-            return f"轨迹 {self.traj.id} 复核通过，{len(self.traj.q)} 个采样点"
+            raise RuntimeError("upload must use the outside-lock preparation path")
         elif t == CommandType.START:
             return self._start()
         elif t == CommandType.PAUSE:
             if self.state == S.RUNNING:
-                self._set_state(S.PAUSED)
-                self.playback.ramp_to(0.0, self.config)
+                self._queue_rate(0.0)
             elif self.state in P2P_STATES:
                 self.braking = True
             else:
@@ -250,8 +279,7 @@ class Executor:
             self._need_state(S.PAUSED)
             if self.braking:
                 raise Rejected(ErrorCode.BAD_STATE, "正在停下，停稳后回到原地保持，不能继续")
-            self._set_state(S.RUNNING)
-            self.playback.ramp_to(1.0, self.config)
+            self._queue_rate(1.0)
         elif t == CommandType.ABORT:
             self._need_state(S.PAUSED, S.CALIBRATING)
             if self.state == S.CALIBRATING:
@@ -288,7 +316,10 @@ class Executor:
             raise Rejected(ErrorCode.VERSION_MISMATCH, "配置或相机已经变了，请重新编排、上传")
         q0 = np.asarray(self.traj.q[0])
         if np.max(np.abs(self.q_meas - q0)) <= self.config.start_tolerance:
-            self.playback = Playback(self.traj.q, self.traj.dt, self.period)
+            if self._uploaded_path is None:
+                raise Rejected(ErrorCode.UNKNOWN_TRAJ, "请重新上传以准备回放样条")
+            self._rate_job = None
+            self.playback = Playback(self.traj.q, self.traj.dt, self.period, self._uploaded_path)
             self._set_state(S.RUNNING)
             return None
         self._start_move(S.MOVING_TO_START, q0)
@@ -302,6 +333,7 @@ class Executor:
         self._set_state(state)
 
     def _abort_playback(self) -> None:
+        self._rate_job = None
         pb = self.playback
         if pb is None or (pb.rate < 1e-9 and not pb.ramping()):
             self._hold(self.q_cmd)
@@ -530,6 +562,9 @@ class Executor:
             if m.stopped():
                 self._hold(m.q)
             return self._track(m.q, m.dq)
+        self._apply_scheduled_rate()
+        if self.state == S.FAULT:
+            return self._cycle_fault()
         q, dq, end = self.playback.step()
         if end:
             self._hold(q)
@@ -553,9 +588,7 @@ class Executor:
             self.teleop_cmd = None  # slow down to HOLD right away
         if gone > self.config.disconnect_pause_timeout:
             if self.state == S.RUNNING:
-                self._set_state(S.PAUSED)
-                self.playback.ramp_to(0.0, self.config)
-                log.warning("持有者断线超过 %.1f s，自动暂停", self.config.disconnect_pause_timeout)
+                self._queue_rate(0.0)
             elif self.state in P2P_STATES and not self.braking:
                 self.braking = True
         if gone > self.config.owner_release_timeout:
@@ -563,6 +596,82 @@ class Executor:
             self.owner = self.owner_lost_at = None
 
     # ── helpers ─────────────────────────────────────────────────────────
+
+    def _queue_rate(self, target):
+        """Called with control lock held; coalesce repeated requests, no calculation."""
+        pb = self.playback
+        if pb is None or self.braking:
+            raise Rejected(ErrorCode.BAD_STATE, "没有可切换的回放")
+        if target == 1 and (pb.rate != 0 or pb.ramping()):
+            raise Rejected(ErrorCode.BAD_STATE, "还在减速，停稳后再继续")
+        if self._rate_job is not None:
+            if self._rate_job['target'] == target:
+                return
+            # Pause cancels a resume that has not been installed; no new motion.
+            if target == 0 and pb.rate == 0 and not pb.ramping():
+                self._rate_job = None
+                return
+            raise Rejected(ErrorCode.BAD_STATE, "倍率切换尚未完成")
+        self._rate_job = {'playback': pb, 'config': self.config, 'target': target,
+                          'ahead': 4, 'ready': False, 'serial': object()}
+        self._rate_wake.set()
+
+    def _rate_worker(self):
+        while not self._stop.is_set():
+            self._rate_wake.wait()
+            self._rate_wake.clear()
+            while not self._stop.is_set():
+                with self.lock:
+                    job = self._rate_job
+                    if job is None or job['ready']:
+                        break
+                    if job['playback'] is not self.playback or job['config'] is not self.config:
+                        self._rate_job = None
+                        break
+                    snapshot = self.playback.snapshot()
+                    switch_tick = snapshot.tick + job['ahead']
+                started = time.perf_counter()
+                try:
+                    future = snapshot.forecast(job['ahead'])
+                    plan = future.generate(job['target'], job['config']) if future.s < future.duration else None
+                    failure = future.diagnostic
+                except Exception as exc:
+                    plan, failure = None, {'exception': str(exc)}
+                elapsed = time.perf_counter() - started
+                with self.lock:
+                    self.rate_build_seconds.append(elapsed)
+                    self.rate_build_seconds = self.rate_build_seconds[-2048:]
+                    if self._rate_job is not job or self.playback is not job['playback']:
+                        continue  # superseded, aborted, faulted or endpoint reached
+                    if self.playback.tick >= switch_tick:
+                        self.rate_replans += 1
+                        job['ahead'] = max(job['ahead'] + 4, math.ceil(elapsed/self.period) + 4)
+                        continue
+                    job.update(ready=True, tick=switch_tick, plan=plan, failure=failure)
+                    break
+
+    def _apply_scheduled_rate(self):
+        """Control loop: install a prepared plan at exactly the selected tick."""
+        job = self._rate_job
+        if job is None or not job['ready']:
+            return
+        if job['playback'] is not self.playback or job['config'] is not self.config:
+            self._rate_job = None
+            return
+        if self.playback.tick < job['tick']:
+            return
+        if self.playback.tick > job['tick']:
+            job['ready'] = False
+            self.rate_replans += 1
+            self._rate_wake.set()
+            return
+        self._rate_job = None
+        if job['plan'] is None:
+            log.error("全局保守暂停/继续曲线也验证失败：%s", job['failure'])
+            self._enter_fault(ErrorCode.MOTOR_FAULT, "倍率曲线两级验证失败")
+            return
+        self.playback.install(job['plan'])
+        self._set_state(S.PAUSED if job['target'] == 0 else S.RUNNING)
 
     def _apply_config(self, config: RobotConfig, camera: CameraProfile) -> None:
         # build everything first, so a broken config leaves the executor unchanged
@@ -576,6 +685,7 @@ class Executor:
         self.arm, self.check_arm, self.teleop_ctl, self.motion = arm, check_arm, teleop_ctl, motion
 
     def _hold(self, q) -> None:
+        self._rate_job = None
         self.hold_q = np.asarray(q, dtype=float).copy()
         self.motion.reset(self.hold_q)
         self.braking = False
@@ -583,6 +693,7 @@ class Executor:
         self._set_state(S.HOLD)
 
     def _enter_fault(self, code: ErrorCode, message: str) -> None:
+        self._rate_job = None
         log.error("故障 %s：%s", code, message)
         self.calib = None
         self._drop_candidate("出了故障")

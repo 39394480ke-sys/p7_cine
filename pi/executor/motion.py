@@ -4,13 +4,17 @@
   continuous and jerk-limited. Used for point-to-point moves (move to start, parking),
   braking to a stop, and smoothing teleop velocities.
 - Playback: plays an uploaded trajectory with a playback rate. Pause and resume ramp the
-  rate between 1 and 0 (Smootherstep), so the arm stays exactly on the path.
+  rate between 1 and 0 with validated scalar Ruckig trajectories, so the arm stays exactly on the path.
 """
 
 from __future__ import annotations
 
+import copy
+from dataclasses import dataclass
+
 import numpy as np
-from ruckig import ControlInterface, InputParameter, OutputParameter, Result, Ruckig
+from scipy.interpolate import CubicSpline
+from ruckig import ControlInterface, InputParameter, OutputParameter, Result, Ruckig, Trajectory as RateTrajectory
 
 from shared.contracts import RobotConfig
 
@@ -93,80 +97,219 @@ def brake_for_limits(q, dq_target, dq_now, q_min, q_max, a_max, j_max) -> np.nda
     return out
 
 
-def smootherstep(x):
-    x = np.clip(x, 0.0, 1.0)
-    return x * x * x * (x * (6 * x - 15) + 10)
+class SplinePath:
+    """Immutable interpolating C2 joint path, constructed once after upload validation.
+
+    Clamped endpoint slopes are zero. Endpoint accelerations need not be zero;
+    endpoint HOLD seams are therefore checked numerically, not assumed C2.
+    """
+
+    def __init__(self, q, dt):
+        self.q = np.asarray(q, dtype=float).copy()
+        self.q.flags.writeable = False
+        self.dt = dt
+        self.duration = (len(self.q) - 1) * dt
+        self.x = np.arange(len(self.q)) * dt
+        self.spline = (CubicSpline(self.x, self.q, axis=0,
+                       bc_type=((1, np.zeros(6)), (1, np.zeros(6))))) if len(self.q) > 1 else None
+        self.global_bounds = self.bounds(0, self.duration)
+
+    def sample(self, s):
+        s = np.clip(np.asarray(s, dtype=float), 0, self.duration)
+        if self.spline is None:
+            return np.broadcast_to(self.q[0], s.shape + (6,)).copy(), np.zeros(s.shape + (6,))
+        q, slope = self.spline(s), self.spline(s, 1)
+        # Exact uploaded values at knots (including floating-point tick accumulation).
+        index = np.rint(s / self.dt).astype(int)
+        knot = np.abs(s - index * self.dt) < 1e-11
+        q = np.where(knot[..., None], self.q[index], q)
+        return q, slope
+
+    def bounds(self, begin, end):
+        """Analytic sup absolute derivatives of orders 1, 2, 3 over the closed window, per joint."""
+        if self.spline is None or end < begin:
+            return np.zeros((3, 6))
+        begin, end = max(0., begin), min(self.duration, end)
+        lo = min(max(int(np.searchsorted(self.x, begin, side='right'))-1, 0), len(self.x)-2)
+        hi = min(max(int(np.searchsorted(self.x, end, side='left')), lo+1), len(self.x)-1)
+        a,b,c,_ = self.spline.c[:,lo:hi]
+        left = np.maximum(begin-self.x[lo:hi], 0)[:,None]
+        right = np.minimum(end-self.x[lo:hi], np.diff(self.x)[lo:hi])[:,None]
+        right = np.maximum(right,left)
+        v0=(3*a*left+2*b)*left+c
+        v1=(3*a*right+2*b)*right+c
+        root=np.divide(-b,3*a,out=np.zeros_like(a),where=a!=0)
+        root=np.maximum(left,np.minimum(root,right))
+        vr=(3*a*root+2*b)*root+c
+        b1=np.max(np.maximum.reduce([np.abs(v0),np.abs(v1),np.abs(vr)]),axis=0)
+        b2=np.max(np.maximum(np.abs(6*a*left+2*b),np.abs(6*a*right+2*b)),axis=0)
+        b3=np.max(np.abs(6*a),axis=0)
+        return np.array([b1,b2,b3])
+
+
+@dataclass(frozen=True)
+class RatePlan:
+    trajectory: object
+    target: float
+    tier: int
+    ratios: tuple
+    A: float
+    J: float
 
 
 class Playback:
-    """Plays a trajectory (N×6 samples, spacing dt) at a playback rate between 0 and 1."""
-
-    MAX_RAMP = 20.0  # s, longest pause/resume ramp tried
-
-    def __init__(self, q, dt: float, period: float):
-        self.Q = np.asarray(q, dtype=float)
-        self.dt = dt
+    def __init__(self, q, dt, period, path=None):
+        self.path = path or SplinePath(q, dt)
+        self.Q, self.dt, self.duration = self.path.q, dt, self.path.duration
         self.period = period
-        self.duration = (len(self.Q) - 1) * dt
-        self.s = 0.0  # trajectory time
-        self.rate = 1.0
-        self._ramp: tuple[float, float, float, float] | None = None  # r0, r1, elapsed, T
-        self.history: list[np.ndarray] = []  # last commanded positions, for the limit check
+        self.s, self.rate, self.acceleration = 0.0, 1.0, 0.0
+        self.tick = 0
+        self._unit_playback = True
+        self._ramp = None
+        self.history = [self.Q[0].copy() for _ in range(3)]
+        self.strategy = 'local'
+        self.diagnostic = {}
 
-    def sample(self, s) -> tuple[np.ndarray, np.ndarray]:
-        """Position and path slope dq/ds at trajectory time s (arrays allowed)."""
-        s = np.clip(np.asarray(s, dtype=float), 0.0, self.duration)
-        x = s / self.dt
-        i = np.minimum(np.floor(x).astype(int), len(self.Q) - 2) if len(self.Q) > 1 else np.zeros_like(x, int)
-        if len(self.Q) == 1:
-            return np.broadcast_to(self.Q[0], np.shape(s) + (6,)).copy(), np.zeros(np.shape(s) + (6,))
-        frac = (x - i)[..., None]
-        q0, q1 = self.Q[i], self.Q[i + 1]
-        return q0 + frac * (q1 - q0), (q1 - q0) / self.dt
+    def sample(self, s):
+        return self.path.sample(s)
 
-    def step(self) -> tuple[np.ndarray, np.ndarray, bool]:
-        """Advance one control period. Returns q, dq and whether the end was reached."""
-        if self._ramp is not None:
-            r0, r1, t, T = self._ramp
-            t += self.period
-            self.rate = r0 + (r1 - r0) * float(smootherstep(t / T))
-            self._ramp = None if t >= T else (r0, r1, t, T)
-        self.s = min(self.s + self.rate * self.period, self.duration)
-        q, slope = self.sample(self.s)
-        self.history = (self.history + [q])[-3:]
-        return q, slope * self.rate, self.s >= self.duration
+    def snapshot(self):
+        other = copy.copy(self)
+        other.history = list(self.history)
+        other.diagnostic = dict(self.diagnostic)
+        return other
 
-    def ramping(self) -> bool:
+    def forecast(self, cycles):
+        other = self.snapshot()
+        for _ in range(cycles):
+            other.step()
+        return other
+
+    def install(self, plan):
+        self._unit_playback = False
+        self._ramp = (plan.trajectory, 0, plan.target)
+
+    def ramping(self):
         return self._ramp is not None
 
-    def ramp_to(self, target: float, config: RobotConfig) -> float:
-        """Start a pause (target 0) or resume (target 1) ramp. Returns its duration.
+    def step(self):
+        self.tick += 1
+        if self._ramp is not None:
+            trajectory, ticks, target = self._ramp
+            ticks += 1
+            elapsed = ticks*self.period
+            pos, vel, acc = trajectory.at_time(elapsed)
+            self.s, self.rate, self.acceleration = pos[0],vel[0],acc[0]
+            self._ramp = (trajectory,ticks,target)
+            if elapsed >= trajectory.duration:
+                self.rate,self.acceleration,self._ramp = target,0.0,None
+        else:
+            self.s += self.rate*self.period
+        self.s = min(self.s,self.duration)
+        end = self.s >= self.duration
+        if end:
+            self.s,self.rate,self.acceleration,self._ramp = self.duration,0.0,0.0,None
+        q,slope = self.sample(self.s)
+        dq = slope*self.rate
+        if self._unit_playback and len(self.Q)>1:
+            # Bit-for-bit legacy q and dq at uninterrupted 1x control ticks.
+            # Only roundoff in accumulated time separates these from exact knots.
+            x=self.s/self.dt
+            i=min(int(np.floor(x)),len(self.Q)-2)
+            q=self.Q[i]+(x-i)*(self.Q[i+1]-self.Q[i])
+            dq=(self.Q[i+1]-self.Q[i])/self.dt
+        self.history=(self.history+[q])[-3:]
+        return q,dq,end
 
-        The duration is at least pause_ramp, made longer until the ramp keeps every joint
-        within its velocity, acceleration and jerk limits.
+    @staticmethod
+    def _extrema(trajectory):
+        p=trajectory.profiles[0][0]
+        rates=list(p.v); accelerations=list(p.a); jerks=[]
+        for phases in (p.brake,p):
+            for i,T in enumerate(phases.t):
+                if T<=0: continue
+                v,a,j=phases.v[i],phases.a[i],phases.j[i]
+                rates.extend([v,v+a*T+j*T*T/2]);accelerations.extend([a,a+j*T]);jerks.append(abs(j))
+                if j and 0 < -a/j < T:
+                    t=-a/j;rates.append(v+a*t+j*t*t/2)
+        return min(rates),max(rates),max(map(abs,accelerations)),max(jerks,default=0.)
+
+    def _validate(self, trajectory, target, config, bounds, window_end):
+        rmin,rmax,amax,jmax=self._extrema(trajectory)
+        if rmin < -1e-12 or rmax > 1+1e-12:
+            return None,'rate overshoot'
+        b1,b2,b3=bounds
+        if (np.any(b1*rmax > np.asarray(config.v_max)*(1+1e-9)) or
+            np.any(b2*rmax**2+b1*amax > np.asarray(config.a_max)*(1+1e-9)) or
+            np.any(b3*rmax**3+3*b2*rmax*amax+b1*jmax > np.asarray(config.j_max)*(1+1e-9))):
+            return None,'continuous bound (including initial acceleration/brake)'
+        n=int(np.ceil(trajectory.duration/self.period))+3
+        if n > 60000:
+            return None,'candidate exceeds research validation budget'
+        ss=np.array([trajectory.at_time(i*self.period)[0][0] for i in range(1,n+1)])
+        if np.any(np.diff(np.r_[self.s,ss]) < -1e-12):
+            return None,'time reversal'
+        if min(ss[-1],self.duration) > window_end+1e-12:
+            return None,'window escaped'
+        q,_=self.sample(ss)
+        q=np.vstack([self.history,q])
+        ratios=[]
+        for limit in (config.v_max,config.a_max,config.j_max):
+            q=np.diff(q,axis=0)/self.period
+            ratios.append(float(np.max(np.abs(q)/limit)))
+        if max(ratios)>1+1e-9:
+            return None,'discrete history or endpoint seam'
+        return tuple(ratios),None
+
+    def generate(self, target, config):
+        """Pure with respect to motion state; run only outside the control lock.
+
+        Tier 0 uses selected analytic window. Tier 1 uses global bounds and
+        half A/J. Return None for tier 2 fault; caller owns that transition.
         """
-        r0 = self.rate
-        if abs(target - r0) < 1e-9:
-            self._ramp = None
-            return 0.0
-        T = max(config.pause_ramp * abs(target - r0), self.period * 4)
-        limits = [np.asarray(x) for x in (config.v_max, config.a_max, config.j_max)]
-        while T < self.MAX_RAMP and not self._ramp_ok(r0, target, T, limits):
-            T *= 1.25
-        self._ramp = (r0, target, 0.0, T)
-        return T
+        if target not in (0.,1.): raise ValueError('invalid target')
+        if target==1 and (self.rate!=0 or self.ramping()):
+            self.diagnostic={'reason':'还在减速，停稳后再继续','tier':-1}
+            return None
+        reasons={}
+        for tier in (0,1):
+            end=self.duration if tier or self.strategy=='global' else min(self.duration,self.s+1.0)
+            bounds=self.path.global_bounds if tier or self.strategy=='global' else self.path.bounds(self.s,end)
+            b1,b2,b3=bounds
+            active=b1>1e-14
+            ab=np.asarray(config.a_max)-b2
+            jb=np.asarray(config.j_max)-b3
+            if np.any(ab<=0) or np.any(jb<=0) or np.any(b1>np.asarray(config.v_max)):
+                reasons['base path has no global budget']=reasons.get('base path has no global budget',0)+1
+                continue
+            Amax=min(np.min(ab[active]/b1[active]) if active.any() else 10.,
+                     np.min(jb[b2>1e-14]/(3*b2[b2>1e-14])) if np.any(b2>1e-14) else 10.)
+            proposals=[]
+            for share in np.linspace(.025,.975,39):
+                A=Amax*share
+                J=np.min((jb-3*b2*A)[active]/b1[active]) if active.any() else 10.
+                factor=.98*(.5 if tier else 1.)
+                A,J=A*factor,J*factor
+                inp=InputParameter(1);inp.control_interface=ControlInterface.Velocity
+                inp.current_position=[self.s];inp.current_velocity=[self.rate];inp.current_acceleration=[self.acceleration]
+                inp.target_velocity=[target];inp.target_acceleration=[0.]
+                inp.max_velocity=[1.];inp.max_acceleration=[A];inp.max_jerk=[J]
+                trajectory=RateTrajectory(1)
+                try:result=Ruckig(1,self.period).calculate(inp,trajectory)
+                except Exception:continue
+                if result in (Result.Working,Result.Finished):proposals.append((trajectory,A,J))
+            for trajectory,A,J in sorted(proposals,key=lambda x:x[0].duration):
+                ratios,why=self._validate(trajectory,target,config,bounds,end)
+                if ratios is not None:
+                    self.diagnostic={'tier':tier,'A':A,'J':J,'duration':trajectory.duration,'ratios':ratios}
+                    return RatePlan(trajectory,target,tier,ratios,A,J)
+                reasons[why]=reasons.get(why,0)+1
+        self.diagnostic={'tier':2,'reason':reasons}
+        return None
 
-    def _ramp_ok(self, r0, r1, T, limits) -> bool:
-        n = int(np.ceil(T / self.period)) + 3
-        t = np.arange(1, n + 1) * self.period
-        rate = r0 + (r1 - r0) * smootherstep(t / T)
-        s = self.s + np.cumsum(rate) * self.period
-        q, _ = self.sample(s)
-        if self.history:
-            q = np.vstack([np.array(self.history), q])
-        x = q
-        for limit in limits:
-            x = np.diff(x, axis=0) / self.period
-            if len(x) and np.any(np.abs(x) > limit * (1 + 1e-6)):
-                return False
-        return True
+    def ramp_to(self,target,config):
+        # Offline convenience; live executor uses generate + a scheduled install.
+        plan=self.generate(target,config)
+        if plan is None:return None
+        self.install(plan)
+        return plan.trajectory.duration
