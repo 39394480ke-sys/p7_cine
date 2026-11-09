@@ -1,6 +1,6 @@
 // Calls to the Mac local service (same origin as the page).
 
-import type { CameraProfile, KeyPose, RobotConfig } from "../contracts";
+import type { CameraProfile, KeyPose, PlanResult, Project, RobotConfig } from "../contracts";
 import { useStore } from "./store";
 
 export interface Settings {
@@ -18,12 +18,13 @@ export const getSettings = () => get<Settings>("/api/settings");
 
 /** Read the cached config, cameras and key poses into the store. */
 export async function loadCache(): Promise<void> {
-  const [config, cameras, keyposes] = await Promise.all([
+  const [config, cameras, keyposes, projects] = await Promise.all([
     get<RobotConfig>("/api/robot_config"),
     get<CameraProfile[]>("/api/cameras"),
     get<KeyPose[]>("/api/keyposes"),
+    get<Project[]>("/api/projects"),
   ]);
-  useStore.getState().set({ cachedConfigVersion: config.version, cameras, keyposes });
+  useStore.getState().set({ cachedConfigVersion: config.version, cameras, keyposes, projects });
 }
 
 let syncing = false;
@@ -86,3 +87,21 @@ async function write(method: "PUT" | "DELETE", path: string, body?: unknown): Pr
 /** New or changed camera profile; the Pi bumps the version. */
 export const saveCamera = (profile: CameraProfile) => write("PUT", `/api/cameras/${encodeURIComponent(profile.name)}`, profile);
 export const deleteCamera = (name: string) => write("DELETE", `/api/cameras/${encodeURIComponent(name)}`);
+
+/** Plan a project with the cached config and camera (shared/planner on the Mac). */
+export async function planProject(project: Project): Promise<PlanResult | null> {
+  try {
+    const r = await fetch("/api/plan", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(project),
+    });
+    if (!r.ok) {
+      const b = await r.json().catch(() => ({}));
+      useStore.getState().showToast(typeof b.detail === "string" ? b.detail : `编排失败（${r.status}）`);
+      return null;
+    }
+    return (await r.json()) as PlanResult;
+  } catch {
+    useStore.getState().showToast("本地服务没有回应");
+    return null;
+  }
+}

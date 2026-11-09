@@ -6,6 +6,8 @@
 - /api/sync            pull robot config, camera library and key poses from the Pi into the cache
 - /api/robot_config, /api/cameras, /api/keyposes   read the cache
 - PUT / DELETE /api/cameras/{name}   change the camera library on the Pi, then sync
+- /api/projects        read the project cache (stage 5: hand-written files in data/computer/projects/)
+- POST /api/plan       Project → PlanResult (shared/planner), with the cached config and camera
 
 The local service never moves the arm: commands, teleop and status go straight between the
 web page and the Pi. It syncs only when the web page asks, once, with a 2 s timeout.
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -24,8 +27,10 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter
 
-from shared.contracts import CameraProfile, KeyPose, RobotConfig
+from shared.contracts import CameraProfile, KeyPose, PlanResult, Project, RobotConfig
 from shared.library import Store
+from shared.planner import plan
+from shared.validation import ArmModel
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data" / "computer"
@@ -127,6 +132,27 @@ def create_app() -> FastAPI:
     @app.get("/api/keyposes")
     def get_keyposes() -> list[KeyPose]:
         return store.keyposes()
+
+    @app.get("/api/projects")
+    def get_projects() -> list[Project]:
+        return store.projects()
+
+    arm_lock = threading.Lock()  # ArmModel is not thread-safe; FastAPI runs these in a thread pool
+    arm_cache: dict[str, ArmModel] = {}
+
+    @app.post("/api/plan")
+    def post_plan(project: Project) -> PlanResult:
+        config = store.robot_config()
+        try:
+            camera = store.camera(project.camera.name)
+        except KeyError:
+            raise HTTPException(404, f"本地缓存里没有相机 {project.camera.name}，先同步")
+        with arm_lock:
+            key = config.model_dump_json()
+            if key not in arm_cache:
+                arm_cache.clear()
+                arm_cache[key] = ArmModel(config)
+            return plan(project, config, camera, arm_cache[key])
 
     app.mount("/static/robot", StaticFiles(directory=ROBOT_DIR), name="robot")
     if WEB_DIST.exists():

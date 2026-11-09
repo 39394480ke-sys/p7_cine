@@ -40,6 +40,8 @@ export interface Gates {
   setCamera: boolean;
   saveKeypose: boolean;
   calibrate: boolean; // calibrate_payload
+  upload: boolean;
+  start: boolean;
   stop: string | null; // label of the stop button, when one applies
   ackFault: boolean;
   pause: boolean;
@@ -96,6 +98,8 @@ export function gates(
     setCamera: s("DISABLED", "HOLD"),
     saveKeypose: s("HOLD", "GRAVITY_COMP"),
     calibrate: s("HOLD"),
+    upload: s("HOLD"),
+    start: s("HOLD") && !!status?.traj_id,
     stop: !mine ? null
       : state === "PARKING" ? "停止回零"
       : state === "MOVING_TO_START" ? "停止移动"
