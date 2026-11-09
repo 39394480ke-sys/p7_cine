@@ -613,7 +613,7 @@ class Executor:
                 return
             raise Rejected(ErrorCode.BAD_STATE, "倍率切换尚未完成")
         self._rate_job = {'playback': pb, 'config': self.config, 'target': target,
-                          'ahead': 4, 'ready': False, 'serial': object()}
+                          'ahead': 8, 'ready': False, 'serial': object()}
         self._rate_wake.set()
 
     def _rate_worker(self):
@@ -638,6 +638,9 @@ class Executor:
                 except Exception as exc:
                     plan, failure = None, {'exception': str(exc)}
                 elapsed = time.perf_counter() - started
+                # Background diagnostics only; no log I/O under the control lock.
+                log.info("倍率候选 build_ms=%.6f replans=%d overruns=%d",
+                         elapsed * 1000, self.rate_replans, self.overruns)
                 with self.lock:
                     self.rate_build_seconds.append(elapsed)
                     self.rate_build_seconds = self.rate_build_seconds[-2048:]
