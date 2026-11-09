@@ -5,6 +5,9 @@
 // - 150 ms after the last change the Mac plans the project. Durations the planner had to
 //   lengthen and the recomputed node q/pose are written back into the current project without
 //   a new undo step, so they belong to the edit that caused them (user doc, 编排页).
+// - Every change of the project bumps `rev` at once. A plan belongs to the rev it was asked for
+//   (`planRev`); an answer that comes back after any change is dropped whole. Only a plan of the
+//   current rev may be uploaded or started (validPlan).
 
 import { create } from "zustand";
 import type { Edge, Node, PlanResult, Project, Target } from "../contracts";
@@ -31,11 +34,13 @@ interface Compose {
   ghostKey: string | null; // which key pose the ghost shows
   plan: PlanResult | null;
   planning: boolean;
+  rev: number; // bumped by every change of the project
+  planRev: number; // the rev `plan` was made for
 }
 
 export const useCompose = create<Compose>(() => ({
   project: null, savedJson: null, past: [], future: [], dragStart: null, selection: null, rangeEnd: null,
-  playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null, planning: false,
+  playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null, planning: false, rev: 0, planRev: -1,
 }));
 
 const get = useCompose.getState;
@@ -47,7 +52,8 @@ const clone = (p: Project): Project => structuredClone(p);
 
 export function openProject(p: Project | null): void {
   put({ project: p ? clone(p) : null, savedJson: p ? JSON.stringify(p) : null, past: [], future: [], dragStart: null,
-    selection: null, rangeEnd: null, playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null });
+    selection: null, rangeEnd: null, playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null,
+    rev: get().rev + 1, planRev: -1 });
   schedulePlan();
 }
 
@@ -86,7 +92,7 @@ export function edit(fn: (p: Project) => void): void {
   if (!cur) return;
   const next = clone(cur);
   fn(next);
-  put({ project: next, past: [...get().past, cur].slice(-HISTORY), future: [], dragStart: null });
+  put({ project: next, past: [...get().past, cur].slice(-HISTORY), future: [], dragStart: null, rev: get().rev + 1 });
   schedulePlan();
 }
 
@@ -97,7 +103,7 @@ export function transient(fn: (p: Project) => void): void {
   const next = clone(cur);
   fn(next);
   if (JSON.stringify(next) === JSON.stringify(cur)) return; // e.g. a click on a node: no movement
-  put({ project: next, dragStart: get().dragStart ?? cur });
+  put({ project: next, dragStart: get().dragStart ?? cur, rev: get().rev + 1 });
   schedulePlan();
 }
 
@@ -111,14 +117,14 @@ export function commit(): void {
 export function undo(): void {
   const { past, project, future } = get();
   if (!past.length || !project) return;
-  put({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], dragStart: null });
+  put({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], dragStart: null, rev: get().rev + 1 });
   schedulePlan();
 }
 
 export function redo(): void {
   const { past, project, future } = get();
   if (!future.length || !project) return;
-  put({ project: future[0], past: [...past, project], future: future.slice(1), dragStart: null });
+  put({ project: future[0], past: [...past, project], future: future.slice(1), dragStart: null, rev: get().rev + 1 });
   schedulePlan();
 }
 
@@ -273,29 +279,29 @@ export function evenSplit(edgeIds: string[], total: number): void {
 // ── planning ───────────────────────────────────────────────────────────
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let planSeq = 0;
 
 export function schedulePlan(): void {
   clearTimeout(timer);
+  put({ planning: !!get().project });
   timer = setTimeout(runPlan, PLAN_DELAY);
 }
 
 async function runPlan(): Promise<void> {
   const p = get().project;
-  if (!p) return put({ plan: null, planning: false });
-  if ((p.nodes ?? []).length < 2 || !(p.edges ?? []).length) return put({ plan: null, planning: false });
-  const seq = ++planSeq;
+  const rev = get().rev;
+  if (!p || (p.nodes ?? []).length < 2 || !(p.edges ?? []).length) return put({ plan: null, planRev: rev, planning: false });
   put({ planning: true });
   const r = await planProject(p);
-  if (seq !== planSeq) return; // a newer plan is on its way
-  put({ plan: r, planning: false });
-  if (r && get().project === p) writeBack(r);
+  if (get().rev !== rev) return; // the project changed meanwhile: drop the whole answer (a newer plan is scheduled)
+  if (!r) return put({ plan: null, planRev: rev, planning: false });
+  // the plan and what it writes back go in together, as one update
+  const next = writeBack(get().project!, r);
+  const planRev = next ? rev + 1 : rev;
+  put({ plan: r, planRev, rev: planRev, planning: false, ...(next ? { project: next } : {}) });
 }
 
-/** Lengthened durations and recomputed node q/pose go into the current project, same undo step. */
-function writeBack(r: PlanResult): void {
-  const p = get().project;
-  if (!p) return;
+/** The project with lengthened durations and recomputed node q/pose, or null when nothing changes. */
+function writeBack(p: Project, r: PlanResult): Project | null {
   let changed = false;
   const dur = new Map((r.intervals ?? []).map((iv) => [`${iv.from}>${iv.to}`, iv.duration]));
   const edges = (p.edges ?? []).map((e) => {
@@ -318,9 +324,12 @@ function writeBack(r: PlanResult): void {
     changed = true;
     return { ...n, q: s.q, pose: s.pose };
   });
-  if (!changed) return;
-  put({ project: { ...p, edges, nodes } });
-  schedulePlan();
+  return changed ? { ...p, edges, nodes } : null;
+}
+
+/** The plan of the current project version, ready to upload; null while planning, stale or failed. */
+export function validPlan(s: Compose = get()): PlanResult | null {
+  return s.plan && s.plan.ok && s.plan.trajectory && s.planRev === s.rev && !s.planning ? s.plan : null;
 }
 
 // ── reading the plan ───────────────────────────────────────────────────

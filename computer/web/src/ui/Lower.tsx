@@ -4,7 +4,7 @@ import { useState } from "react";
 import { TeleopArea } from "./Teleop";
 import { useGates } from "./useGates";
 import { ComposeArea, useAutosave } from "./compose/ComposeArea";
-import { totalTime, useCompose } from "../logic/compose";
+import { totalTime, useCompose, validPlan } from "../logic/compose";
 import { run } from "../logic/link";
 import { deleteKeypose, renameKeypose } from "../logic/local";
 import { useStore } from "../logic/store";
@@ -23,18 +23,23 @@ function ExecBar() {
   const showToast = useStore((s) => s.showToast);
   const project = useCompose((s) => s.project);
   const plan = useCompose((s) => s.plan);
-  const planning = useCompose((s) => s.planning);
-  const traj = plan?.ok ? plan.trajectory ?? null : null;
-  const total = totalTime(plan);
+  const planning = useCompose((s) => s.planning || s.planRev !== s.rev);
+  const valid = useCompose((s) => validPlan(s));
+  const traj = valid?.trajectory ?? null; // only the plan of the current project version
+  const total = totalTime(valid);
   const uploaded = !!traj && piTraj === traj.id;
   const mismatch = !!project && !!mounted && project.camera.name !== mounted;
 
+  // checked again at the click: the project may have changed since the button was drawn
   const upload = async () => {
-    if (!traj) return;
-    const r = await run("upload", traj as unknown as Record<string, unknown>);
+    const t = validPlan()?.trajectory;
+    if (!t) return showToast("工程改过了，等编排完再下发");
+    const r = await run("upload", t as unknown as Record<string, unknown>);
     if (r.ok) showToast(r.message || "已下发", false);
   };
   const start = async () => {
+    const t = validPlan()?.trajectory;
+    if (!t || useStore.getState().status?.traj_id !== t.id) return showToast("树莓派上的轨迹不是当前工程这一版，先下发");
     const r = await run("start");
     if (r.ok && r.message) showToast(r.message, false);
   };
