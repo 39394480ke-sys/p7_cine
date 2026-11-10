@@ -75,6 +75,7 @@ function ModeColumn({ locked }: { locked: boolean }) {
         <div className="row" style={{ gap: 6 }}>
           <span style={pill(source === "screen")}>屏幕</span>
           <span style={pill(source === "pad")}>手柄</span>
+          <span style={pill(source === "track")}>跟踪</span>
           <button className="btn" type="button" style={{ height: 30, padding: "0 10px" }} onClick={() => set({ overlay: "pad" })}>手柄对照</button>
         </div>
       </div>

@@ -14,6 +14,7 @@ dependencies = [
 [project.optional-dependencies]
 # Mac: pip install -e ".[computer]"
 computer = [
+    "opencv-contrib-python==4.13.0.92",
     "scipy==1.18.1",
     "fastapi==0.162.2",
     "uvicorn==0.54.0",  # runs the local service

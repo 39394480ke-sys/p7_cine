@@ -16,6 +16,7 @@ const LEVEL = { w: 0.70710678, x: 0, y: 0, z: 0.70710678 }; // optical frame lev
 interface Draft {
   name: string;
   isNew: boolean;
+  hfov: string;
   xyz: [string, string, string]; // mm
 }
 
@@ -30,9 +31,11 @@ function Editor({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft | null)
     if (draft.isNew && cameras.some((c) => c.name === name)) return showToast(`已经有叫 ${name} 的相机`);
     const pos = draft.xyz.map((v) => parseFloat(v) / 1000);
     if (pos.some((v) => !Number.isFinite(v))) return showToast("偏移要填数字（毫米）");
+    const hfov = draft.hfov.trim() ? Number(draft.hfov) : null;
+    if (hfov !== null && (!Number.isFinite(hfov) || hfov <= 0 || hfov >= 180)) return showToast("水平视场角要大于 0 且小于 180 度");
     const old = cameras.find((c) => c.name === name);
     const profile: CameraProfile = {
-      name, version: old?.version ?? 0, mass: old?.mass ?? 0, com: old?.com ?? [0, 0, 0],
+      hfov_deg: hfov, name, version: old?.version ?? 0, mass: old?.mass ?? 0, com: old?.com ?? [0, 0, 0],
       calibrated_at: old?.calibrated_at ?? null, mass_measured: old?.mass_measured ?? null, note: old?.note ?? "",
       tool0_to_camera: { pos: [pos[0], pos[1], pos[2]], quat: LEVEL },
     };
@@ -45,6 +48,7 @@ function Editor({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft | null)
         <input className="txt" aria-label="相机名字" placeholder="名字，例如 pocket3" value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
       )}
+      <label className="row">水平视场角（度）<input className="num" type="number" placeholder="未填写" value={draft.hfov} onChange={(e) => setDraft({...draft, hfov:e.target.value})} /></label>
       <span className="lbl">光心相对安装板 Ø7 孔中心的偏移（毫米，tool0 坐标系）</span>
       <div className="row">
         {(["X", "Y", "Z"] as const).map((l, i) => (
@@ -110,7 +114,7 @@ export function CameraLibrary() {
   const current = useStore((s) => s.status?.camera.name ?? null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const edit = (c: CameraProfile) =>
-    setDraft({ name: c.name, isNew: false, xyz: c.tool0_to_camera.pos.map((v) => mm(v)) as Draft["xyz"] });
+    setDraft({ name: c.name, isNew: false, hfov: c.hfov_deg == null ? "" : String(c.hfov_deg), xyz: c.tool0_to_camera.pos.map((v) => mm(v)) as Draft["xyz"] });
   const remove = async (name: string) => {
     if (window.confirm(`删除相机 ${name}？这台相机的配置和校准结果都会删掉。`)) await deleteCamera(name);
   };
@@ -142,7 +146,7 @@ export function CameraLibrary() {
         );
       })}
       {draft ? <Editor draft={draft} setDraft={setDraft} /> : (
-        <button className="btn" type="button" onClick={() => setDraft({ name: "", isNew: true, xyz: ["0", "0", "0"] })}>新建相机</button>
+        <button className="btn" type="button" onClick={() => setDraft({ name: "", isNew: true, hfov: "", xyz: ["0", "0", "0"] })}>新建相机</button>
       )}
     </div>
   );

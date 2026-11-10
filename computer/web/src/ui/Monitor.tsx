@@ -2,6 +2,7 @@
 // cross and the rule-of-thirds grid drawn over the actual picture.
 
 import { useEffect, useRef, useState } from "react";
+import { selectTracking, stopTracking, useTrackingMonitor, useTrack } from "../logic/track";
 import { useStore } from "../logic/store";
 
 export function Monitor() {
@@ -9,6 +10,7 @@ export function Monitor() {
   const cross = useStore((s) => s.cross);
   const set = useStore((s) => s.set);
   const video = useRef<HTMLVideoElement>(null);
+  const tracking = useTrackingMonitor(video);
   const area = useRef<HTMLDivElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -40,6 +42,8 @@ export function Monitor() {
   }, []);
 
   const pick = async (id: string) => {
+    stopTracking();
+    useTrack.setState({ready:false,box:null});
     setSrc(id);
     setError("");
     stream.current?.getTracks().forEach((t) => t.stop());
@@ -68,6 +72,12 @@ export function Monitor() {
       <div className="cardh">
         <h3>相机监视器</h3>
         <span className="grow" />
+        <span title={tracking.reason}>
+          <button className="btn sm" type="button" disabled={!tracking.active && !tracking.selecting && !!tracking.reason}
+            onClick={tracking.active || tracking.selecting ? () => stopTracking() : selectTracking}>
+            {tracking.active || tracking.selecting ? "停止跟踪" : "框选跟踪"}
+          </button>
+        </span>
         <label className="lbl" htmlFor="vsrc">视频源</label>
         <select id="vsrc" value={src} onChange={(e) => pick(e.target.value)}>
           <option value="">未选择</option>
@@ -78,7 +88,8 @@ export function Monitor() {
         <button className={`btn sm ${cross ? "on" : ""}`} type="button" onClick={() => set({ cross: !cross })}>十字</button>
       </div>
       <div ref={area} style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-sunken)" }}>
-        <div style={{
+        <div onPointerDown={tracking.pointerDown} onPointerMove={tracking.pointerMove} onPointerUp={tracking.pointerUp} onPointerCancel={tracking.pointerCancel} style={{
+          touchAction: tracking.selecting ? "none" : "auto", cursor: tracking.selecting ? "crosshair" : undefined,
           position: "relative", width: box.w, height: box.h, overflow: "hidden", borderRadius: 2,
           background: "repeating-linear-gradient(135deg, #17191c 0 12px, #141619 12px 24px)",
         }}>
@@ -91,6 +102,15 @@ export function Monitor() {
               <span style={{ fontSize: "var(--fs-sm)", color: error ? "var(--warn)" : undefined }}>{error || "在右上角选择视频源"}</span>
             </div>
           )}
+          {tracking.box && (tracking.active || tracking.selecting || tracking.lost) && <div style={{
+            position: "absolute", pointerEvents: "none", boxSizing: "border-box",
+            left: `${tracking.box[0]/640*100}%`, top: `${tracking.box[1]/tracking.height*100}%`,
+            width: `${tracking.box[2]/640*100}%`, height: `${tracking.box[3]/tracking.height*100}%`,
+            border: `2px solid var(${tracking.lost ? "--danger" : tracking.score < 0.5 ? "--warn" : "--accent"})`,
+          }} />}
+          {(tracking.lost || tracking.selecting) && <span style={{position:"absolute",left:8,bottom:8,color:`var(${tracking.lost ? "--danger" : "--accent"})`,background:"var(--bg-sunken)",padding:"4px 8px",pointerEvents:"none"}}>
+            {tracking.lost ? "跟丢了，请重新框选" : "在画面上拖框选择目标"}
+          </span>}
           {grid && ["33.333%", "66.666%"].map((p) => (
             <span key={p}>
               <i style={{ position: "absolute", left: p, top: 0, bottom: 0, width: 1, background: line }} />

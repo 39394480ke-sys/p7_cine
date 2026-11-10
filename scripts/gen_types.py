@@ -17,14 +17,15 @@ from pathlib import Path
 
 from pydantic.json_schema import models_json_schema
 
-import shared.contracts as c
-
 ROOT = Path(__file__).resolve().parents[1]
+# Resolve this checkout before an editable installation from another worktree.
+sys.path.insert(0, str(ROOT))
+import shared.contracts as c
 WEB = ROOT / "computer" / "web"
 OUT = WEB / "src" / "contracts.ts"
 
 MODELS = [
-    c.Quat, c.Pose, c.CameraRef, c.CameraProfile, c.RobotConfig, c.Workspace,
+    c.TrackFrame, c.TrackResult, c.Quat, c.Pose, c.CameraRef, c.CameraProfile, c.RobotConfig, c.Workspace,
     c.Command, c.CommandResult, c.CameraNamePayload, c.SaveKeyposePayload,
     c.RobotStatus, c.Fault, c.CalibProgress, c.CalibResult, c.TeleopCmd,
     c.KeyPose, c.Project, c.Node, c.Edge, c.Curve, c.Target,

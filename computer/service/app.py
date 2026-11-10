@@ -18,6 +18,7 @@ web page and the Pi. It syncs only when the web page asks, once, with a 2 s time
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -26,12 +27,13 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter
 
-from shared.contracts import CameraProfile, KeyPose, PlanResult, Project, RobotConfig
+from computer.tracking import TrackingSession
+from shared.contracts import TrackFrame, CameraProfile, KeyPose, PlanResult, Project, RobotConfig
 from shared.library import Store
 from shared.planner import plan
 from shared.validation import ArmModel
@@ -63,6 +65,23 @@ def load_settings() -> Settings:
 def create_app() -> FastAPI:
     store = Store(DATA_DIR)
     app = FastAPI(title="reBot_cine Mac")
+
+    @app.websocket("/ws/track")
+    async def track(ws: WebSocket):
+        await ws.accept()
+        session = TrackingSession()
+        try:
+            while True:
+                frame = TrackFrame.model_validate_json(await ws.receive_text())
+                result = await asyncio.to_thread(session.process, frame)
+                await ws.send_text(result.model_dump_json())
+        except WebSocketDisconnect:
+            pass
+        except (ValueError, RuntimeError):
+            await ws.close(code=1008, reason="Invalid tracking frame")
+        except Exception:
+            log.exception("Tracking failed")
+            await ws.close(code=1011, reason="Tracking failed")
 
     @app.middleware("http")
     async def no_stale_page(request: Request, call_next):
