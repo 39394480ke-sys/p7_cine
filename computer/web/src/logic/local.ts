@@ -24,7 +24,8 @@ export async function loadCache(): Promise<void> {
     get<KeyPose[]>("/api/keyposes"),
     get<Project[]>("/api/projects"),
   ]);
-  useStore.getState().set({ cachedConfigVersion: config.version, cameras, keyposes, projects });
+  const { unsynced } = await get<{ unsynced: string[] }>("/api/projects/sync_state");
+  useStore.getState().set({ cachedConfigVersion: config.version, cameras, keyposes, projects, unsynced });
 }
 
 let syncing = false;
@@ -105,3 +106,51 @@ export async function planProject(project: Project): Promise<PlanResult | null> 
     return null;
   }
 }
+
+/** Save a project to the Mac cache (offline too); returns it with the new updated_at. */
+export async function saveProject(project: Project): Promise<Project | null> {
+  try {
+    const r = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(project),
+    });
+    if (!r.ok) {
+      const b = await r.json().catch(() => ({}));
+      useStore.getState().showToast(typeof b.detail === "string" ? b.detail : `保存失败（${r.status}）`);
+      return null;
+    }
+    const saved = (await r.json()) as Project;
+    const st = useStore.getState();
+    st.set({ projects: [...st.projects.filter((x) => x.id !== saved.id), saved],
+      unsynced: [...st.unsynced.filter((x) => x !== saved.id), saved.id] });
+    return saved;
+  } catch {
+    useStore.getState().showToast("本地服务没有回应，没保存");
+    return null;
+  }
+}
+
+/** "同步工程": the later saved copy of each project wins on both sides (needs the Pi). */
+export async function syncProjects(): Promise<boolean> {
+  try {
+    const r = await fetch("/api/projects/sync", { method: "POST" });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      useStore.getState().showToast(`同步工程失败：${typeof b.detail === "string" ? b.detail : r.status}`);
+      return false;
+    }
+    await loadCache();
+    useStore.getState().showToast(`工程已同步：推送 ${b.pushed} 个，拉回 ${b.pulled} 个`, false);
+    return true;
+  } catch {
+    useStore.getState().showToast("本地服务没有回应");
+    return false;
+  }
+}
+
+/** Delete a project on the Pi, then in the cache (only while the Pi answers). */
+export const deleteProject = (id: string) => write("DELETE", `/api/projects/${encodeURIComponent(id)}`);
+
+/** Rename or delete a key pose on the Pi (only while the Pi answers). */
+export const renameKeypose = (kp: KeyPose, name: string) =>
+  write("PUT", `/api/keyposes/${encodeURIComponent(kp.id)}`, { ...kp, name });
+export const deleteKeypose = (id: string) => write("DELETE", `/api/keyposes/${encodeURIComponent(id)}`);

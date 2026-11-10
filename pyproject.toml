@@ -18,6 +18,7 @@ computer = [
     "fastapi==0.162.2",
     "uvicorn==0.54.0",  # runs the local service
     "websockets==17.4",  # scripts/pi_probe.py talks to the Pi
+    "mujoco==3.17.0",  # collision check when planning (shared/planner/collision.py)
 ]
 # Raspberry Pi: pip install -e ".[pi]"
 pi = [

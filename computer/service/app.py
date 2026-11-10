@@ -7,6 +7,9 @@
 - /api/robot_config, /api/cameras, /api/keyposes   read the cache
 - PUT / DELETE /api/cameras/{name}   change the camera library on the Pi, then sync
 - /api/projects        read the project cache (stage 5: hand-written files in data/computer/projects/)
+- PUT /api/projects/{id}   save a project to the Mac cache, offline too (stage 6)
+- POST /api/projects/sync, GET /api/projects/sync_state, DELETE /api/projects/{id}   project sync with the Pi
+- PUT / DELETE /api/keyposes/{id}   rename or delete a key pose on the Pi, then sync
 - POST /api/plan       Project → PlanResult (shared/planner), with the cached config and camera
 
 The local service never moves the arm: commands, teleop and status go straight between the
@@ -20,9 +23,10 @@ import logging
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter
@@ -37,6 +41,7 @@ DATA_DIR = ROOT / "data" / "computer"
 ROBOT_DIR = ROOT / "shared" / "robot"
 WEB_DIST = ROOT / "computer" / "web" / "dist"
 SETTINGS = DATA_DIR / "settings.json"
+SYNCED = DATA_DIR / "projects_synced.json"  # project id → its updated_at at the last project sync
 PI_TIMEOUT = 2.0  # s, one request to the Pi; no retries here
 
 log = logging.getLogger("computer")
@@ -58,6 +63,15 @@ def load_settings() -> Settings:
 def create_app() -> FastAPI:
     store = Store(DATA_DIR)
     app = FastAPI(title="reBot_cine Mac")
+
+    @app.middleware("http")
+    async def no_stale_page(request: Request, call_next):
+        """The browser must recheck the page itself after every build, or it keeps an old copy that
+        points at the old script. Built scripts have the content hash in their name and may be cached."""
+        response = await call_next(request)
+        if not request.url.path.startswith("/assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     def pi_get(path: str):
         s = load_settings()
@@ -136,6 +150,73 @@ def create_app() -> FastAPI:
     @app.get("/api/projects")
     def get_projects() -> list[Project]:
         return store.projects()
+
+    @app.put("/api/projects/{project_id}")
+    def put_project(project_id: str, project: Project) -> Project:
+        """Save to the Mac cache only; "同步工程" takes it to the Pi (data doc, section 七)."""
+        if project.id != project_id:
+            raise HTTPException(400, "工程 id 和地址里的不一致")
+        return store.save_project(project.model_copy(update={
+            "updated_at": datetime.now(timezone.utc), "robot_config_version": store.robot_config().version}))
+
+    def synced_stamps() -> dict[str, str]:
+        return json.loads(SYNCED.read_text(encoding="utf-8")) if SYNCED.exists() else {}
+
+    def write_stamps(stamps: dict[str, str]) -> None:
+        SYNCED.write_text(json.dumps(stamps, indent=1) + "\n", encoding="utf-8")
+
+    @app.get("/api/projects/sync_state")
+    def project_sync_state() -> dict:
+        """Ids of the cached projects changed since the last project sync (or never synced)."""
+        stamps = synced_stamps()
+        return {"unsynced": [p.id for p in store.projects() if stamps.get(p.id) != p.updated_at.isoformat()]}
+
+    @app.post("/api/projects/sync")
+    def sync_projects() -> dict:
+        """Only on "同步工程": the later saved copy of each project wins on both sides; one that is
+        only on one side is copied to the other. Nothing is backed up."""
+        remote = {p.id: p for p in TypeAdapter(list[Project]).validate_python(pi_get("/api/projects"))}
+        local = {p.id: p for p in store.projects()}
+        pushed = pulled = 0
+        stamps: dict[str, str] = {}
+        for pid in remote.keys() | local.keys():
+            mine, theirs = local.get(pid), remote.get(pid)
+            if theirs is None or (mine is not None and mine.updated_at > theirs.updated_at):
+                kept = Project.model_validate(pi_send("PUT", f"/api/projects/{pid}", mine.model_dump(mode="json", by_alias=True)))
+                pushed += 1
+                if kept.updated_at != mine.updated_at:  # the Pi had a later one after all
+                    store.save_project(kept)
+                    pulled += 1
+            elif mine is None or theirs.updated_at > mine.updated_at:
+                kept = store.save_project(theirs)
+                pulled += 1
+            else:
+                kept = mine
+            stamps[pid] = kept.updated_at.isoformat()
+        write_stamps(stamps)
+        log.info("工程已同步：推送 %d 个，拉回 %d 个", pushed, pulled)
+        return {"pushed": pushed, "pulled": pulled}
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str) -> None:
+        """Only while the Pi answers: delete there first, then here."""
+        pi_send("DELETE", f"/api/projects/{project_id}")
+        store.delete_project(project_id)
+        stamps = synced_stamps()
+        if stamps.pop(project_id, None) is not None:
+            write_stamps(stamps)
+
+    @app.put("/api/keyposes/{keypose_id}")
+    def put_keypose(keypose_id: str, keypose: KeyPose) -> KeyPose:
+        """Rename: the Pi keeps the key pose library; the cache follows by a sync."""
+        saved = KeyPose.model_validate(pi_send("PUT", f"/api/keyposes/{keypose_id}", keypose.model_dump(mode="json")))
+        sync()
+        return saved
+
+    @app.delete("/api/keyposes/{keypose_id}")
+    def delete_keypose(keypose_id: str) -> None:
+        pi_send("DELETE", f"/api/keyposes/{keypose_id}")
+        sync()
 
     arm_lock = threading.Lock()  # ArmModel is not thread-safe; FastAPI runs these in a thread pool
     arm_cache: dict[str, ArmModel] = {}

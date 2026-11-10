@@ -1,0 +1,144 @@
+// The "编排" tab: project bar on top, canvas with its panel in the middle, timeline below.
+// Project bar (user doc, 编排页): new, 工程库 (Library.tsx), name, the project's camera, save as,
+// import, export, 同步工程, undo/redo, save state.
+
+import { ReactFlowProvider } from "@xyflow/react";
+import { useEffect, useRef, useState } from "react";
+import {
+  edit, exportProject, importProject, isDirty, newProject, redo, removeSelected, save, saveAs, undo, useCompose,
+} from "../../logic/compose";
+import { syncProjects } from "../../logic/local";
+import { useStore } from "../../logic/store";
+import { Canvas } from "./Canvas";
+import { Inspector } from "./Inspector";
+import { Timeline } from "./Timeline";
+
+const AUTOSAVE = 30_000; // ms, to the Mac cache only (user doc, 保存和同步)
+
+function typing(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+}
+
+/** ⌘Z / Ctrl+Z undo, with Shift redo; Delete or Backspace removes the selection. Only on this tab. */
+function useComposeKeys() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (useStore.getState().tab !== "compose" || typing()) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (mod && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void save();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        removeSelected();
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+}
+
+/** Mounted by Lower, so it keeps saving while the "找机位" tab is shown. Closing or reloading the
+ * page with unsaved changes asks first. */
+export function useAutosave() {
+  useEffect(() => {
+    const id = setInterval(() => { if (isDirty(useCompose.getState())) void save(); }, AUTOSAVE);
+    const warn = (e: BeforeUnloadEvent) => { if (isDirty(useCompose.getState())) e.preventDefault(); };
+    addEventListener("beforeunload", warn);
+    return () => { clearInterval(id); removeEventListener("beforeunload", warn); };
+  }, []);
+}
+
+function ProjectBar() {
+  const project = useCompose((s) => s.project);
+  const dirty = useCompose(isDirty);
+  const canUndo = useCompose((s) => s.past.length > 0);
+  const canRedo = useCompose((s) => s.future.length > 0);
+  const cameras = useStore((s) => s.cameras);
+  const unsynced = useStore((s) => s.unsynced);
+  const online = useStore((s) => s.conn === "online");
+  const mounted = useStore((s) => s.status?.camera.name ?? null);
+  const set = useStore((s) => s.set);
+  const [name, setName] = useState(project?.name ?? "");
+  const [syncing, setSyncing] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => setName(project?.name ?? ""), [project?.name]);
+
+  const camName = project?.camera.name;
+  const mismatch = !!project && !!mounted && camName !== mounted;
+  const state = !project ? "" : dirty ? "未保存" : unsynced.includes(project.id) ? "未同步" : "已同步";
+  const sync = async () => {
+    if (isDirty(useCompose.getState()) && !(await save())) return;
+    setSyncing(true);
+    await syncProjects();
+    setSyncing(false);
+  };
+
+  return (
+    <div className="row" style={{ flex: "none", flexWrap: "wrap", padding: "8px 12px", borderBottom: "1px solid var(--line)" }}>
+      <button className="btn sm" type="button" onClick={() => {
+        if (isDirty(useCompose.getState()) && !confirm("当前工程还没保存，新建会丢掉修改。继续？")) return;
+        newProject();
+      }}>新建</button>
+      <button className="btn sm" type="button" onClick={() => set({ overlay: "library" })}>工程库</button>
+      <button className="btn sm" type="button" onClick={() => file.current?.click()}>导入</button>
+      <input ref={file} type="file" accept=".json,application/json" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (f) await importProject(await f.text());
+      }} />
+      {project && (
+        <>
+          <span className="sep" />
+          <input className="txt" aria-label="工程名" value={name} style={{ height: 30, width: 180 }}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => name.trim() && name !== project.name && edit((d) => { d.name = name.trim(); })}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+          <span className="lbl">相机</span>
+          <select aria-label="工程用的相机" value={camName}
+            onChange={(e) => {
+              const c = cameras.find((x) => x.name === e.target.value);
+              if (c) edit((d) => { d.camera = { name: c.name, version: c.version }; });
+            }} style={{ height: 30 }}>
+            {!cameras.some((c) => c.name === camName) && <option value={camName}>{camName}（缓存里没有）</option>}
+            {cameras.map((c) => <option key={c.name} value={c.name}>{c.name === "none" ? "无相机" : c.name}</option>)}
+          </select>
+          {mismatch && <span style={{ fontSize: "var(--fs-sm)", color: "var(--warn)" }}>和当前挂载的不一样，不能下发</span>}
+          <button className="btn sm" type="button" onClick={() => {
+            const n = prompt("另存为", `${project.name} 副本`);
+            if (n?.trim()) void saveAs(n.trim());
+          }}>另存为</button>
+          <button className="btn sm" type="button" onClick={exportProject}>导出</button>
+          <span className="grow" />
+          <button className="btn sm ghost" type="button" disabled={!canUndo} title="撤销 ⌘Z" onClick={undo}>撤销</button>
+          <button className="btn sm ghost" type="button" disabled={!canRedo} title="重做 ⇧⌘Z" onClick={redo}>重做</button>
+          <span className="lbl" style={{ color: state === "已同步" ? "var(--text-dim)" : "var(--warn)" }}>{state}</span>
+          <button className="btn sm" type="button" disabled={!dirty} title="保存到本机 ⌘S" onClick={() => void save()}>保存</button>
+          <button className="btn sm" type="button" disabled={!online || syncing} title={online ? "和树莓派对一次工程" : "要连着树莓派"}
+            onClick={sync}>{syncing ? "同步中…" : "同步工程"}</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ComposeArea() {
+  useComposeKeys();
+  return (
+    <div className="card" style={{ flex: "1 1 560px", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+      <ProjectBar />
+      <div style={{ flex: 1, minHeight: 90, display: "flex" }}>
+        <ReactFlowProvider>
+          <Canvas />
+        </ReactFlowProvider>
+        <Inspector />
+      </div>
+      <Timeline />
+    </div>
+  );
+}

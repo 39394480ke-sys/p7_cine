@@ -12,6 +12,7 @@ class ErrorCode(StrEnum):
     WORKSPACE = "WORKSPACE"
     BAD_CANVAS = "BAD_CANVAS"
     DEGENERATE = "DEGENERATE"
+    COLLISION = "COLLISION"  # stage 6: two parts, or a part and the table, closer than allowed
 
     # Trajectory check (upload failed); JOINT_LIMIT and WORKSPACE above are shared
     VERSION_MISMATCH = "VERSION_MISMATCH"
