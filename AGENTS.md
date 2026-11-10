@@ -82,7 +82,7 @@ scripts/code_rev.sh                # 当前代码版本（HEAD + 未提交改动
 python scripts/pi_probe.py --traj # 从 Mac 连树莓派：遥控、轨迹、暂停继续、失能
 
 # 启动器：平时用它，不用手敲下面这些
-python -m computer.launcher       # 小窗口：树莓派连接、服务模式、机械臂状态，启动真机 / 仿真、同步代码、打开网页
+python -m computer.launcher       # reBot_cine App：控制面板（树莓派连接、服务模式、机械臂状态，启停、同步）+ 控制台窗口
 scripts/make_app.sh                # 生成 ~/Applications/reBot_cine.app（双击即用）
 
 # 网页控制台（阶段 3）

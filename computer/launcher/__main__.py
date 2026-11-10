@@ -1,194 +1,272 @@
-"""Start the small Mac window with python -m computer.launcher."""
-from concurrent.futures import ThreadPoolExecutor
+"""Two-window Mac application. Network/service operations stay in Backend."""
+import json
+from pathlib import Path
 import queue
-import tkinter as tk
-from tkinter import ttk
-import webbrowser
+import threading
+
+import webview
 
 from .backend import Backend, SAFE
-from . import dialogs
 
+ASSETS = Path(__file__).parent
 STATE_NAMES = dict(DISCONNECTED="驱动未连接", DISABLED="未使能", HOLD="保持",
                    GRAVITY_COMP="手推", TELEOP="遥控中", MOVING_TO_START="移到起点",
                    PARKING="回零中", CALIBRATING="负载校准中", RUNNING="运行中",
                    PAUSED="暂停", FAULT="故障")
 
 
-class Window:
-    def __init__(self, root, backend):
-        self.root, self.backend = root, backend
-        self.pool = ThreadPoolExecutor(max_workers=1)
-        self.events = queue.Queue()
-        self.busy = False
-        self.refreshing = False
-        self.closing = False
-        self.initial = True
-        self.kind, self.status = "checking", None
-        root.title("reBot_cine 启动器")
-        root.resizable(False, False)
-        frame = ttk.Frame(root, padding=20)
-        frame.pack(fill="both", expand=True)
-        self.lines = [tk.StringVar(value=text) for text in (
-            "树莓派：检查中…", "服务：检查中…", "机械臂：—")]
-        for line in self.lines:
-            ttk.Label(frame, textvariable=line).pack(anchor="w", pady=4)
-        self.note = tk.StringVar()
-        ttk.Label(frame, textvariable=self.note, wraplength=440).pack(anchor="w", pady=8)
-        buttons = ttk.Frame(frame)
-        buttons.pack()
-        self.buttons = []
-        for i, (text, command) in enumerate([
-            ("启动真机", lambda: self.start("real")),
-            ("启动仿真", lambda: self.start("sim")),
-            ("同步代码", self.sync), ("打开网页", self.open_web),
-            ("停止树莓派服务", lambda: self.work(self.backend.stop, self.done)),
-        ]):
-            button = ttk.Button(buttons, text=text, command=command)
-            button.grid(row=i // 3, column=i % 3, padx=4, pady=5)
-            self.buttons.append(button)
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        root.after(100, self.drain)
-        root.after(0, self.refresh)
-        root.after(2000, self.tick)
+def configure_macos():
+    """Set identity before Cocoa creates menus; extend the pinned WebKit delegate."""
+    from Foundation import NSBundle, NSProcessInfo
+    NSProcessInfo.processInfo().setProcessName_("reBot_cine")
+    info = NSBundle.mainBundle().infoDictionary()
+    info['CFBundleName'] = 'reBot_cine'
+    info['CFBundleDisplayName'] = 'reBot_cine'
+    info['NSCameraUsageDescription'] = '在控制台显示相机监视器画面。'
+    from webview.platforms import cocoa
+    import WebKit
 
-    def work(self, operation, callback):
-        if self.busy or self.closing:
-            return
-        self.busy = True
-        for button in self.buttons:
-            button.state(["disabled"])
-        self.note.set("正在处理…")
-        self.submit(operation, callback, refreshing=False)
-
-    def submit(self, operation, callback, *, refreshing):
-        def run():
-            try:
-                self.events.put((refreshing, callback, operation(), None))
-            except Exception as error:
-                self.events.put((refreshing, callback, None, str(error)))
-        self.pool.submit(run)
-
-    def drain(self):
+    # A Python-hosted process is already registered with LaunchServices as Python.
+    # NSProcessInfo/NSBundle alone change menus, but not the Dock's cached name.
+    # This macOS SPI has no public equivalent; leave a diagnostic if unavailable.
+    import ctypes
+    import logging
+    try:
+        services = ctypes.CDLL('/System/Library/Frameworks/CoreServices.framework/'
+                               'Frameworks/LaunchServices.framework/LaunchServices')
+        services._LSGetCurrentApplicationASN.restype = ctypes.c_void_p
+        services._LSGetCurrentApplicationASN.argtypes = []
+        setter = services._LSSetApplicationInformationItem
+        setter.restype = ctypes.c_int32
+        setter.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
+                           ctypes.c_void_p, ctypes.c_void_p]
+        key = ctypes.c_void_p.in_dll(services, '_kLSDisplayNameKey')
+        core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+        core.CFStringCreateWithCString.restype = ctypes.c_void_p
+        core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        core.CFRelease.argtypes = [ctypes.c_void_p]
+        name = core.CFStringCreateWithCString(None, b'reBot_cine', 0x08000100)
         try:
-            refreshing, callback, value, error = self.events.get_nowait()
-        except queue.Empty:
-            pass
-        else:
-            if refreshing:
-                self.refreshing = False
-            else:
-                self.busy = False
-            if not self.closing:
-                if not refreshing:
-                    for button in self.buttons:
-                        button.state(["!disabled"])
-                    self.note.set("")
-                    self.refresh()
-                if error:
-                    dialogs.showerror("操作失败", error, parent=self.root)
-                else:
-                    callback(value)
-            if self.closing and not self.busy and not self.refreshing:
-                self.finish_close()
-                return
-        self.root.after(100, self.drain)
+            result = setter(-2, services._LSGetCurrentApplicationASN(), key, name, None)
+        finally:
+            core.CFRelease(name)
+        if result:
+            raise RuntimeError(f'LaunchServices returned {result}')
+    except (AttributeError, OSError, ValueError, RuntimeError) as error:
+        logging.getLogger(__name__).warning('无法更新 Dock 名称：%s', error)
 
-    def tick(self):
-        if not self.closing:
-            self.refresh()
-            self.root.after(2000, self.tick)
+    class CineBrowserDelegate(cocoa.BrowserView.BrowserDelegate):
+        def webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_(
+                self, view, origin, frame, capture_type, decision):
+            # Grant only the console's own local origin, never arbitrary navigation.
+            from urllib.parse import urlsplit
+            url = urlsplit(view.pywebview_window.original_url or '')
+            allowed = (origin.protocol() == url.scheme and origin.host() == url.hostname
+                       and origin.port() == (url.port or 80)
+                       and url.hostname in {'localhost', '127.0.0.1'})
+            decision(WebKit.WKPermissionDecisionGrant if allowed else WebKit.WKPermissionDecisionDeny)
+
+    cocoa.BrowserView.BrowserDelegate = CineBrowserDelegate
+
+
+class Bridge:
+    def __init__(self, app):
+        self._app = app
+
+    def action(self, name):
+        if name in {'real', 'sim', 'sync', 'console', 'stop'}:
+            self._app.enqueue(name)
+
+    def answer(self, value):
+        self._app.answer = value
+        self._app.answered.set()
+
+
+class Application:
+    def __init__(self, backend=None):
+        self.backend = backend
+        self.jobs = queue.Queue()
+        self.lock = threading.RLock()
+        self.closing = threading.Event()
+        self.answered = threading.Event()
+        self.answer = None
+        self.finished = False
+        self.refresh_pending = False
+        self.console = None
+        self.panel = webview.create_window(
+            'reBot_cine · 控制面板', html=(ASSETS / 'panel.html').read_text(),
+            js_api=Bridge(self), width=510, height=440, resizable=False,
+            background_color='#121416')
+        self.panel.events.closing += self.close
+        self.panel.events.closed += self.close
+
+    def emit(self, method, value):
+        if not self.closing.is_set():
+            self.panel.evaluate_js(f'window.{method}({json.dumps(value, ensure_ascii=False)})')
+
+    def ask(self, title, message, choices):
+        self.answer = None
+        self.answered.clear()
+        self.emit('ask', dict(title=title, message=message, choices=choices))
+        while not self.answered.wait(.1):
+            if self.closing.is_set():
+                return None
+        return self.answer
+
+    def enqueue(self, name):
+        with self.lock:
+            if self.closing.is_set():
+                return
+            if name == 'refresh':
+                if self.refresh_pending:
+                    return
+                self.refresh_pending = True
+            self.jobs.put(name)
 
     def refresh(self):
-        # Refreshes share the serial worker, but never claim the user-operation lock.
-        if self.busy or self.refreshing or self.closing:
-            return
-        self.refreshing = True
-        self.submit(lambda: (*self.backend.check(), self.backend.revision()),
-                    self.checked, refreshing=True)
+        kind, status = self.backend.check()
+        rev = self.backend.revision()
+        mismatch = bool(status and status['code_rev'] != rev)
+        state = status['state'] if status else '—'
+        self.emit('render', dict(
+            connection=f"{'连不上' if kind == 'offline' else '已连接'} {self.backend.host}",
+            service=('仿真' if status['is_sim'] else '真机') if status else
+                    dict(stopped='未在运行', offline='未知', unresponsive='在运行，接口无回应')[kind],
+            state=STATE_NAMES.get(state, state), fault=state == 'FAULT',
+            warning=kind != 'running' or mismatch,
+            note='服务接口无回应，拒绝启停。请检查树莓派日志。' if kind == 'unresponsive' else
+                 '树莓派运行代码与 Mac 不一致，可同步代码并重启。' if mismatch else ''))
+        return kind, status, mismatch
 
-    def checked(self, result):
-        self.kind, self.status, rev = result
-        connected = self.kind in {"running", "stopped", "unresponsive"}
-        self.lines[0].set(f"树莓派：{'已连接' if connected else '连不上'} {self.backend.host}")
-        service = {"offline": "未知", "stopped": "未在运行", "unresponsive": "在运行，接口无回应"}
-        self.lines[1].set("服务：" + ("仿真" if self.status["is_sim"] else "真机")
-                          if self.status else "服务：" + service[self.kind])
-        state = self.status["state"] if self.status else "—"
-        self.lines[2].set("机械臂：" + STATE_NAMES.get(state, state))
-        mismatch = self.status is not None and self.status["code_rev"] != rev
-        if not self.busy:
-            self.note.set("树莓派运行代码与 Mac 不一致，可同步代码并重启。" if mismatch else "")
-        if not self.initial:
+    def mode(self):
+        return self.ask('启动模式', '选择树莓派服务的运行模式。',
+                        [['real', '真机'], ['sim', '仿真'], [None, '取消']])
+
+    def open_console(self):
+        url = self.backend.open_local()
+        with self.lock:
+            if self.closing.is_set():
+                return
+            if self.console is not None:
+                self.console.restore()
+                self.console.show()
+                return
+            window = webview.create_window('reBot_cine · 控制台', url, width=1440,
+                                           height=900, min_size=(960, 640), background_color='#121416')
+            self.console = window
+            def closed():
+                with self.lock:
+                    if self.console is window:
+                        self.console = None
+            window.events.closed += closed
+
+    def operate(self, name):
+        if name == 'console':
+            self.open_console()
             return
-        self.initial = False
-        if self.kind == "offline":
-            if dialogs.askyesno("离线编排", f"连不上树莓派 {self.backend.host}，要离线只开编排页吗？", parent=self.root):
-                self.open_web()
-        elif self.kind == "stopped":
-            mode = self.choose_mode()
+        kind, status = self.backend.check()
+        if kind not in {'running', 'stopped'}:
+            raise RuntimeError('无法确认树莓派服务状态，拒绝启停或同步。')
+        if name in {'real', 'sim'}:
+            if status and status['is_sim'] == (name == 'sim'):
+                self.open_console()
+                return
+        if status and status['state'] not in SAFE:
+            raise RuntimeError('先在网页上确认故障、失能，再切换、同步或停止服务。')
+        if name in {'real', 'sim'}:
+            self.backend.start(name)
+        elif name == 'stop':
+            self.backend.stop()
+            return
+        elif name == 'sync':
+            mode = ('sim' if status['is_sim'] else 'real') if status else self.mode()
+            if mode is None or self.closing.is_set():
+                return
+            self.backend.sync(mode)
+        if not self.closing.is_set():
+            self.open_console()
+
+    def initial(self):
+        kind, status, mismatch = self.refresh()
+        if kind == 'offline':
+            if self.ask('离线编排', f'连不上树莓派 {self.backend.host}，要离线只开编排页吗？',
+                        [[True, '打开控制台'], [False, '取消']]):
+                self.open_console()
+        elif kind == 'stopped':
+            mode = self.mode()
             if mode:
-                self.start(mode)
-        elif self.kind == "unresponsive":
-            if not self.busy:
-                self.note.set("服务接口无回应，拒绝启停。请检查树莓派日志。")
-        elif mismatch and dialogs.askyesno("同步代码", "代码版本不一致，要同步并重启树莓派服务吗？\n须先在网页上确认故障、失能。", parent=self.root):
-            self.sync()
-        else:
-            self.open_web()
+                self.operate(mode)
+        elif kind == 'running':
+            if mismatch and self.ask('同步代码', '代码版本不一致，要同步并重启树莓派服务吗？\n须先在网页上确认故障、失能。',
+                                     [[True, '同步并重启'], [False, '暂不同步']]):
+                self.operate('sync')
+            else:
+                self.open_console()
 
-    def choose_mode(self):
-        choice = dialogs.askyesnocancel("启动模式", "启动真机？\n是：真机；否：仿真；取消：暂不启动。", parent=self.root)
-        return None if choice is None else "real" if choice else "sim"
-
-    def start(self, mode):
-        if self.status and self.status["is_sim"] != (mode == "sim") and self.status["state"] not in SAFE:
-            dialogs.showwarning("不能切换", "先在网页上确认故障、失能，再切换。", parent=self.root)
-            return
-        self.work(lambda: self.backend.start(mode), lambda _: self.open_web())
-
-    def sync(self):
-        mode = ("sim" if self.status["is_sim"] else "real") if self.status else self.choose_mode()
-        if mode:
-            self.work(lambda: self.backend.sync(mode), lambda _: self.open_web())
-
-    def open_web(self):
-        self.work(self.backend.open_local, lambda url: webbrowser.open(url))
-
-    def done(self, message):
-        self.note.set(message)
+    def run(self):
+        while not self.panel.events.loaded.wait(.1):
+            if self.closing.is_set():
+                break
+        try:
+            if self.backend is None and not self.closing.is_set():
+                self.backend = Backend()
+        except Exception as error:
+            self.ask('启动失败', str(error), [[None, '确定']])
+            self.close()
+        self.jobs.put('initial')
+        def ticker():
+            while not self.closing.wait(2):
+                self.enqueue('refresh')
+        threading.Thread(target=ticker, daemon=True).start()
+        while not self.closing.is_set():
+            name = self.jobs.get()
+            if self.closing.is_set():
+                break
+            error_message = None
+            try:
+                if name == 'initial':
+                    self.initial()
+                elif name == 'refresh':
+                    self.refresh()
+                else:
+                    self.emit('progress', '正在处理…')
+                    self.operate(name)
+            except Exception as error:
+                error_message = str(error)
+            finally:
+                if name == 'refresh':
+                    with self.lock:
+                        self.refresh_pending = False
+                elif not self.closing.is_set():
+                    self.emit('progress', '')
+                    try:
+                        self.refresh()
+                    except Exception as error:
+                        self.emit('progress', str(error))
+            if error_message and not self.closing.is_set():
+                self.ask('操作失败', error_message, [[None, '确定']])
+        try:
+            if self.backend:
+                self.backend.close()
+        finally:
+            self.finished = True
+            for window in list(webview.windows):
+                window.destroy()
 
     def close(self):
-        self.closing = True
-        for button in self.buttons:
-            button.state(["disabled"])
-        self.note.set("正在退出，等待当前操作完成…")
-        if not self.busy and not self.refreshing:
-            self.finish_close()
-
-    def finish_close(self):
-        # Cleanup also runs off the Tk thread. Only the child we started is stopped.
-        future = self.pool.submit(self.backend.close)
-        def poll():
-            if future.done():
-                self.pool.shutdown(wait=False)
-                self.root.destroy()
-            else:
-                self.root.after(100, poll)
-        poll()
+        if self.finished:
+            return True
+        self.closing.set()
+        self.answered.set()
+        self.jobs.put('quit')
+        return False
 
 
-def main():
-    root = tk.Tk()
-    try:
-        backend = Backend()
-    except Exception as error:
-        root.withdraw()
-        dialogs.showerror("启动失败", str(error), parent=root)
-        root.destroy()
-        return
-    Window(root, backend)
-    root.mainloop()
+def main(backend=None):
+    configure_macos()
+    app = Application(backend)
+    webview.start(app.run, icon=str(ASSETS / 'icon.png'))
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
