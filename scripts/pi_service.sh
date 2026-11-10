@@ -1,22 +1,81 @@
 #!/bin/bash
-# Start, stop or watch the Raspberry Pi service.
-#   scripts/pi_service.sh start [sim|real]   start in the background (default sim)
-#   scripts/pi_service.sh stop
-#   scripts/pi_service.sh status
-#   scripts/pi_service.sh log                follow the log (Ctrl-C to stop watching)
+# Safe remote service management. --force only bypasses an unavailable status API.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/pi.env
 LOG="data/pi/logs/service.log"
-case "${1:-}" in
-  start)
-    DRIVER="${2:-sim}"
-    ssh "$PI_HOST" "cd $PI_DIR && mkdir -p data/pi/logs && pkill -f '^python -m pi[.]service' || true; \
-      sleep 0.5; PATH=$PI_ENV/bin:\$PATH nohup python -m pi.service --driver $DRIVER --port $PI_PORT \
-      > $LOG 2>&1 < /dev/null & sleep 4; tail -5 $LOG"
-    ;;
-  stop)   ssh "$PI_HOST" "pkill -f '^python -m pi[.]service' && echo stopped || echo 'not running'" ;;
-  status) ssh "$PI_HOST" "pgrep -af '^python -m pi[.]service' || echo 'not running'" ;;
-  log)    ssh -t "$PI_HOST" "tail -n 50 -f $PI_DIR/$LOG" ;;
-  *) echo "usage: $0 start [sim|real] | stop | status | log"; exit 1 ;;
+ACTION=${1:-}
+shift || true
+DRIVER=sim
+FORCE=0
+for arg in "$@"; do
+  case "$arg" in
+    sim|real) DRIVER=$arg ;;
+    --force) FORCE=1 ;;
+    *) echo "未知参数：$arg" >&2; exit 1 ;;
+  esac
+done
+case "$ACTION" in
+  status) ssh "$PI_HOST" "pgrep -af '^python -m pi[.]service' || echo 'not running'"; exit ;;
+  log) ssh -t "$PI_HOST" "tail -n 50 -f $PI_DIR/$LOG"; exit ;;
+  start|stop) ;;
+  *) echo "usage: $0 start [sim|real] [--force] | stop [--force] | status | log"; exit 1 ;;
 esac
+printf -v remote 'bash -s -- %q %q %q %q %q %q' "$ACTION" "$DRIVER" "$FORCE" "$PI_DIR" "$PI_ENV" "$PI_PORT"
+ssh -o BatchMode=yes -o ConnectTimeout=3 "$PI_HOST" "$remote" <<'REMOTE'
+set -euo pipefail
+action=$1 driver=$2 force=$3 project=$4 env_dir=$5 port=$6
+project=${project/#\~/$HOME}
+env_dir=${env_dir/#\~/$HOME}
+cd "$project"
+if pgrep -f '^python -m pi[.]service' >/dev/null; then
+  status=$(curl --silent --show-error --fail --max-time 2 "http://127.0.0.1:$port/api/status" 2>/dev/null || true)
+  decision=$("$env_dir/bin/python" -c '
+import json, pathlib, sys
+try:
+    s = json.loads(sys.argv[1])
+    assert isinstance(s["state"], str) and type(s["is_sim"]) is bool
+    assert "code_rev" in s
+except (ValueError, KeyError, TypeError, AssertionError):
+    print("unavailable")
+else:
+    p = pathlib.Path(".code_rev")
+    rev = p.read_text().strip() if p.exists() else None
+    if sys.argv[2] == "start" and s["is_sim"] == (sys.argv[3] == "sim") and s["code_rev"] == rev:
+        print("running")
+    elif s["state"] in ("DISABLED", "DISCONNECTED"):
+        print("safe")
+    else:
+        print("unsafe:" + s["state"])
+' "$status" "$action" "$driver")
+  case "$decision" in
+    running) echo "已在运行"; exit 0 ;;
+    safe) ;;
+    unavailable)
+      if [ "$force" != 1 ]; then
+        echo "拒绝启停：服务在运行，但状态接口无回应。确认机械臂已失能或断电后，才可手动加 --force。" >&2
+        exit 1
+      fi ;;
+    *) echo "拒绝启停：当前状态 ${decision#unsafe:}，请先在网页上确认故障、失能。" >&2; exit 1 ;;
+  esac
+  pkill -f '^python -m pi[.]service'
+  # Never launch a second executor while the old process is shutting down.
+  for ((i=0; i<50; i++)); do
+    if ! pgrep -f '^python -m pi[.]service' >/dev/null; then break; fi
+    sleep 0.1
+  done
+  if pgrep -f '^python -m pi[.]service' >/dev/null; then
+    echo "服务尚未退出，拒绝启动第二个服务。" >&2; exit 1
+  fi
+elif [ "$action" = stop ]; then
+  echo 'not running'; exit 0
+fi
+if [ "$action" = stop ]; then echo stopped; exit 0; fi
+mkdir -p data/pi/logs
+PATH="$env_dir/bin:$PATH" nohup python -m pi.service --driver "$driver" --port "$port" \
+  > data/pi/logs/service.log 2>&1 < /dev/null &
+pid=$!
+sleep 4
+tail -5 data/pi/logs/service.log
+if ! kill -0 "$pid" 2>/dev/null; then echo "树莓派服务启动失败，请查看日志。" >&2; exit 1; fi
+REMOTE

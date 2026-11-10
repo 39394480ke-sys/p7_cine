@@ -59,6 +59,8 @@ class Conn:
 
 
 def create_app(driver_name: str) -> FastAPI:
+    revision_path = Path(__file__).resolve().parents[2] / ".code_rev"
+    code_rev = revision_path.read_text(encoding="utf-8").strip() if revision_path.exists() else None
     store = Store(DATA_DIR)
     config = store.robot_config()
     if driver_name == "real" and not config.calibrated:
@@ -127,6 +129,13 @@ def create_app(driver_name: str) -> FastAPI:
         executor.stop()
 
     app = FastAPI(title="reBot_cine Pi", lifespan=lifespan)
+
+    @app.get("/api/status")
+    def get_status() -> dict:
+        status = executor.status().model_dump(mode="json")
+        return {**{key: status[key] for key in (
+            "state", "is_sim", "fault", "robot_config_version",
+        )}, "code_rev": code_rev}
 
     # ── control channel ─────────────────────────────────────────────────
 
