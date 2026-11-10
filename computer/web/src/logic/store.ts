@@ -54,7 +54,7 @@ export interface State {
   frame: Frame;
   speed: number; // percent, 5..100
   target: Vec3 | null; // target_lock target, base frame
-  targetHow: "ahead" | "manual";
+  targetHow: "ahead" | "manual" | "views";
   aheadDist: string;
   manualXyz: [string, string, string];
   grid: boolean;

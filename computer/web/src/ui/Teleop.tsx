@@ -1,6 +1,8 @@
 // Teleop area: mode column, the two 6-DOF panels (or the joint sliders), and the lock notice.
 
+import { useState } from "react";
 import { useGates } from "./useGates";
+import { MAX_GAP, type View, triangulate, viewOf } from "../logic/triangulate";
 import { Slider, Stick } from "./Controls";
 import { pointAhead } from "../logic/teleop";
 import { type Frame, type Mode, useStore } from "../logic/store";
@@ -85,7 +87,29 @@ function TargetPicker() {
   const dist = useStore((s) => s.aheadDist);
   const xyz = useStore((s) => s.manualXyz);
   const target = useStore((s) => s.target);
+  const online = useStore((s) => s.conn === "online" && !!s.status);
   const set = useStore((s) => s.set);
+  const [view1, setView1] = useState<View | null>(null);
+  const [fix, setFix] = useState<{ text: string; bad: boolean } | null>(null);
+  const record = (which: 1 | 2) => {
+    const st = useStore.getState();
+    if (!st.status) return st.showToast("要连着树莓派");
+    const v = viewOf(st.status.camera_pose);
+    set({ targetHow: "views" });
+    if (which === 1) {
+      setView1(v);
+      setFix({ text: "视角 1 已记录。换一个角度对准同一个物体，再点视角 2", bad: false });
+      return;
+    }
+    if (!view1) return st.showToast("先记录视角 1");
+    const r = triangulate(view1, v);
+    if (!r.ok) return setFix({ text: r.reason, bad: true });
+    set({ target: r.target });
+    const gap = `两条视线相距 ${(r.gap * 1000).toFixed(0)} mm，夹角 ${((r.angle * 180) / Math.PI).toFixed(0)}°`;
+    setFix(r.gap > MAX_GAP
+      ? { text: `${gap}，超过 ${MAX_GAP * 100} cm，可能有一次没对准，建议重来`, bad: true }
+      : { text: `目标点已设好。${gap}`, bad: false });
+  };
   const row = (on: boolean) => ({
     display: "flex", alignItems: "center", gap: 6, height: 34, padding: "0 8px", borderRadius: "var(--r-sm)",
     border: `1px solid ${on ? "var(--line-3)" : "var(--line)"}`, background: on ? "var(--hover)" : "transparent",
@@ -121,7 +145,17 @@ function TargetPicker() {
             onChange={(e) => { const v = [...xyz] as [string, string, string]; v[i] = e.target.value; set({ manualXyz: v }); }} />
         ))}
       </div>
-      <button className="btn sm" type="button" onClick={apply}>设为目标点</button>
+      <div style={row(how === "views")}>
+        <button type="button" style={choose} onClick={() => set({ targetHow: "views" })}><span style={radio(how === "views")} />两个视角</button>
+        <button className="btn sm" type="button" style={{ flex: 1, padding: "0 6px" }} disabled={!online}
+          title="把物体对到画面正中心（十字）再点" onClick={() => record(1)}>{view1 ? "视角 1 ✓" : "记录视角 1"}</button>
+        <button className="btn sm" type="button" style={{ flex: 1, padding: "0 6px" }} disabled={!online || !view1}
+          title="换一个角度（最好拉开 30° 以上）对准同一个物体再点" onClick={() => record(2)}>记录视角 2</button>
+      </div>
+      {how === "views" && fix && (
+        <span style={{ fontSize: "var(--fs-xs)", lineHeight: 1.5, color: fix.bad ? "var(--warn)" : "var(--text-dim)" }}>{fix.text}</span>
+      )}
+      {how !== "views" && <button className="btn sm" type="button" onClick={apply}>设为目标点</button>}
       <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>
         {target ? `当前目标 ${target.map((v) => v.toFixed(3)).join(", ")}` : "还没有目标点"}
       </span>
