@@ -17,6 +17,7 @@
 10. **不引用项目外的代码。** 不 import、不用相对路径读取 Rebot 文件夹或其他项目里的任何文件。需要的东西已经拷贝或移植进本项目。
 11. **未标定不上真机。** 机械臂配置里的限位、速度、加速度还是待实测值时（calibrated 为 false），真机只能读数：可以用 `--driver real` 启动看实测角度，但不能使能。
 12. **SSH 只用来看和启停，不用来改。** SSH 到树莓派只做这些事：配置环境、启动和停止服务、查看 CAN 和串口状态、读取运行日志。**严禁通过 SSH 修改树莓派上的任何源码文件**，调试时发现问题，也回到 Mac 上改，再同步过去。树莓派上也不临时 `pip install`：缺包就改 `pyproject.toml`，同步后重新安装。需要 sudo 的操作，整理成命令交给用户执行。
+13. **机械臂使能着不能停树莓派服务。** 达妙电机没有抱闸，服务一停臂就掉。`scripts/pi_service.sh` 的 start、stop 会先读 `GET /api/status`，只在未使能（DISABLED）或驱动未连接（DISCONNECTED）时执行；故障时电机可能还在保持，也要先在网页上确认故障、失能。`--force` 只在状态接口没回应时用，而且要先确认机械臂已失能或断电，AI 不得自己决定加。
 
 ## 当前阶段
 
@@ -76,8 +77,13 @@ python scripts/check_model.py      # 基准点、逆解、重力力矩自检
 scripts/sync.sh                    # 把代码同步到树莓派（rsync --delete，不碰 data/）
 scripts/pi_env.sh                  # 在树莓派上建好或更新 cine 环境（下载经 Mac 的代理）
 scripts/pi_run.sh python scripts/check_model.py   # 在树莓派上运行一条命令
-scripts/pi_service.sh start sim   # 在树莓派后台启动服务（stop / status / log）
+scripts/pi_service.sh start sim   # 在树莓派后台启动服务（stop / status / log）；未使能才会停或重启，见规矩 13
+scripts/code_rev.sh                # 当前代码版本（HEAD + 未提交改动的哈希），sync.sh 写到树莓派的 .code_rev
 python scripts/pi_probe.py --traj # 从 Mac 连树莓派：遥控、轨迹、暂停继续、失能
+
+# 启动器：平时用它，不用手敲下面这些
+python -m computer.launcher       # 小窗口：树莓派连接、服务模式、机械臂状态，启动真机 / 仿真、同步代码、打开网页
+scripts/make_app.sh                # 生成 ~/Applications/reBot_cine.app（双击即用）
 
 # 网页控制台（阶段 3）
 cd computer/web && npm install && npm run build && cd ../..   # 第一次，或改了网页代码后
