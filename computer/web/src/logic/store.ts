@@ -68,7 +68,7 @@ export interface State {
   // teleop input
   input: Input;
   source: Source;
-  screenHeld: string | null; // which on-screen control is held
+  screenHeld: Record<string, number> | null; // pointer id for each held on-screen control
   padConnected: boolean;
 
   set: (patch: Partial<State>) => void;

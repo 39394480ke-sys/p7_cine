@@ -280,6 +280,16 @@ export function evenSplit(edgeIds: string[], total: number): void {
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+// Cache changes invalidate in-flight answers just like project edits.
+useStore.subscribe((st, prev) => {
+  const p = get().project;
+  if (!p) return;
+  const cameraVersion = (s: typeof st) => s.cameras.find((c) => c.name === p.camera.name)?.version;
+  if (st.cachedConfigVersion === prev.cachedConfigVersion && cameraVersion(st) === cameraVersion(prev)) return;
+  put({ rev: get().rev + 1 });
+  schedulePlan();
+});
+
 export function schedulePlan(): void {
   clearTimeout(timer);
   put({ planning: !!get().project });
@@ -438,6 +448,7 @@ export async function importProject(text: string): Promise<void> {
   } catch {
     return toast("这不是工程文件");
   }
+  if (isDirty(get()) && !confirm("当前工程还没保存，导入会丢掉修改。继续？")) return;
   const taken = useStore.getState().projects.some((x) => x.id === p.id) || get().project?.id === p.id;
   if (taken) p = { ...p, id: uid(), name: uniqueName(p.name) };
   const saved = await saveProject(p);

@@ -1,6 +1,7 @@
 // Calls to the Mac local service (same origin as the page).
 
 import type { CameraProfile, KeyPose, PlanResult, Project, RobotConfig } from "../contracts";
+import { openProject, useCompose } from "./compose";
 import { useStore } from "./store";
 
 export interface Settings {
@@ -139,7 +140,14 @@ export async function syncProjects(): Promise<boolean> {
       return false;
     }
     await loadCache();
-    useStore.getState().showToast(`工程已同步：推送 ${b.pushed} 个，拉回 ${b.pulled} 个`, false);
+    const current = useCompose.getState().project;
+    const synced = useStore.getState().projects.find((p) => p.id === current?.id);
+    if (current && synced && synced.updated_at !== current.updated_at) {
+      openProject(synced);
+      useStore.getState().showToast("当前工程已换成树莓派上较新的版本", false);
+    } else {
+      useStore.getState().showToast(`工程已同步：推送 ${b.pushed} 个，拉回 ${b.pulled} 个`, false);
+    }
     return true;
   } catch {
     useStore.getState().showToast("本地服务没有回应");

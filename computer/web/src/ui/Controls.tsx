@@ -8,7 +8,7 @@ type Kind = "stick" | "v" | "h";
 const REACH: Record<Kind, number> = { stick: 0.34, v: 0.38, h: 0.42 }; // full value at this fraction of the size
 
 function useGrab(id: string, kind: Kind, enabled: boolean, onValue: (x: number, y: number) => void) {
-  const held = useStore((s) => s.screenHeld === id);
+  const held = useStore((s) => s.screenHeld?.[id] !== undefined);
   const calc = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2);
@@ -24,27 +24,31 @@ function useGrab(id: string, kind: Kind, enabled: boolean, onValue: (x: number, 
     else x = Math.max(-1, Math.min(1, dx / (REACH.h * r.width)));
     onValue(x, y);
   };
-  const release = () => {
-    if (useStore.getState().screenHeld !== id) return;
+  const release = (e: PointerEvent<HTMLDivElement>) => {
+    const st = useStore.getState();
+    if (st.screenHeld?.[id] !== e.pointerId) return;
+    const remaining = { ...st.screenHeld };
+    delete remaining[id];
     onValue(0, 0);
-    useStore.getState().set({ screenHeld: null, source: null });
+    st.set({ screenHeld: Object.keys(remaining).length ? remaining : null,
+      source: Object.keys(remaining).length ? "screen" : null });
   };
   return {
     held,
     handlers: {
       onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
         const st = useStore.getState();
-        if (!enabled || e.button !== 0 || st.source === "pad") return;
+        if (!enabled || e.button !== 0 || st.source === "pad" || st.screenHeld?.[id] !== undefined) return;
         try {
           e.currentTarget.setPointerCapture(e.pointerId); // keep receiving moves outside the control
         } catch {
           /* not every pointer can be captured; moves over the control still work */
         }
-        st.set({ screenHeld: id });
+        st.set({ screenHeld: { ...st.screenHeld, [id]: e.pointerId }, source: "screen" });
         calc(e);
       },
       onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
-        if (useStore.getState().screenHeld === id) calc(e);
+        if (useStore.getState().screenHeld?.[id] === e.pointerId) calc(e);
       },
       onPointerUp: release,
       onPointerCancel: release,
