@@ -85,6 +85,8 @@ export interface Contracts {
   Section?: Section;
   Target?: Target;
   TeleopCmd?: TeleopCmd;
+  TrackFrame?: TrackFrame;
+  TrackResult?: TrackResult;
   Trajectory?: Trajectory;
   Workspace?: Workspace;
 }
@@ -121,6 +123,7 @@ export interface CameraProfile {
   com: [number, number, number];
   calibrated_at?: string | null;
   mass_measured?: number | null;
+  hfov_deg?: number | null;
   note?: string;
 }
 export interface Pose {
@@ -449,4 +452,15 @@ export interface TeleopCmd {
    */
   axes: [number, number, number, number, number, number];
   speed_scale: number;
+}
+export interface TrackFrame {
+  seq: number;
+  jpeg: string;
+  init_box?: [number, number, number, number] | null;
+}
+export interface TrackResult {
+  seq: number;
+  state: "TRACKING" | "SEARCHING" | "LOST";
+  box: [number, number, number, number] | null;
+  ms: number;
 }

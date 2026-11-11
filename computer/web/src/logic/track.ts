@@ -1,0 +1,274 @@
+import { create } from "zustand";
+import { useEffect, type PointerEvent, type RefObject } from "react";
+import type { Quat, TrackFrame, TrackResult, TeleopCmd } from "../contracts";
+import { useStore } from "./store";
+import { WIDTH, REPLY_TIMEOUT, clamp, controlStep, newControl, ramp, slerp, trackingAxes, type Box, type Pair } from "./trackControl";
+
+const FALLBACK_CAPTURE_DELAY = 0.12;
+const MIN_BOX_SIDE = 16;
+type State = TrackResult["state"];
+interface View {
+  active: boolean;
+  state: State;
+  box: Box | null;
+  selection: Box | null;
+  height: number;
+  ready: boolean;
+  modelReady: boolean;
+}
+export const useTrack = create<View>(() => ({
+  active: false, state: "LOST", box: null, selection: null,
+  height: 360, ready: false, modelReady: false,
+}));
+let video: HTMLVideoElement | null = null;
+let ws: WebSocket | null = null;
+let generation = 0, seq = 0;
+let pending: { seq: number; time: number; height: number; q: Quat } | null = null;
+let control = newControl(), want: Pair = [0, 0], speed: Pair = [0, 0];
+let ending = false, lastReply = 0, lastTick = 0, cameraKey = "";
+let callback: number | null = null;
+let fallback: ReturnType<typeof setTimeout> | null = null;
+let drag: Pair | null = null;
+const history: { time: number; q: Quat }[] = [];
+const now = () => performance.now() / 1000;
+
+useStore.subscribe((s, prev) => {
+  if (s.status !== prev.status && s.status) {
+    history.push({ time: now(), q: s.status.camera_pose.quat });
+    while (history.length > 1 && history[0].time < now() - 3) history.shift();
+  }
+  if (s.conn !== "online") history.length = 0;
+});
+function poseAt(t: number): Quat | null {
+  if (!history.length) return null;
+  for (let i = 1; i < history.length; i++) {
+    if (history[i].time >= t) {
+      const a = history[i - 1], b = history[i];
+      return slerp(a.q, b.q, clamp((t - a.time) / (b.time - a.time), 0, 1));
+    }
+  }
+  return history[history.length - 1].q;
+}
+function hfov() {
+  const s = useStore.getState();
+  return s.cameras.find((c) => c.name === s.status?.camera.name)?.hfov_deg;
+}
+function currentCamera() {
+  const c = useStore.getState().status?.camera;
+  return [c?.name, c?.version].join(":");
+}
+export function canTrack(): boolean {
+  const s = useStore.getState(), f = hfov(), v = useTrack.getState();
+  return !!(f && Number.isFinite(f) && f > 0 && f < 180 &&
+    s.conn === "online" && s.status?.owner === s.clientId &&
+    (s.status.state === "HOLD" || s.status.state === "TELEOP") &&
+    v.ready && v.modelReady && video && video.readyState >= 2 &&
+    video.videoWidth && !video.paused && !video.ended);
+}
+function cancelCapture() {
+  if (callback !== null) video?.cancelVideoFrameCallback(callback);
+  callback = null;
+  if (fallback !== null) clearTimeout(fallback);
+  fallback = null;
+}
+function closeFrames() {
+  generation++;
+  cancelCapture();
+  const old = ws;
+  ws = null;
+  old?.close();
+  pending = null;
+}
+function finish() {
+  closeFrames();
+  ending = false;
+  control = newControl();
+  speed = want = [0, 0];
+  useTrack.setState({ active: false, box: null, selection: null });
+}
+/** Stop requesting frames now; close and clear after the final zero command. */
+export function stopTracking() {
+  drag = null;
+  cancelCapture();
+  want = [0, 0];
+  useTrack.setState({ selection: null });
+  if (useTrack.getState().active) ending = true;
+  else finish();
+}
+function changeState(state: State) {
+  const previous = useTrack.getState().state;
+  if (state === "TRACKING" && previous !== "TRACKING") {
+    // No old feed-forward, filtered centre, or residual speed on reacquisition.
+    control = newControl();
+    speed = want = [0, 0];
+  } else if (state !== "TRACKING") {
+    want = [0, 0];
+  }
+  if (state === "LOST") { cancelCapture(); pending = null; }
+  useTrack.setState({ state });
+}
+function start(box: Box) {
+  if (!canTrack()) return;
+  closeFrames();
+  control = newControl();
+  want = [0, 0];
+  ending = false;
+  cameraKey = currentCamera();
+  lastReply = now();
+  useTrack.setState({ active: true, state: "TRACKING", selection: null, box });
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(scheme + "//" + location.host + "/ws/track");
+  ws = socket;
+  socket.onopen = () => { if (ws === socket && !ending) schedule(box); };
+  socket.onerror = socket.onclose = () => {
+    if (ws === socket && !ending) changeState("LOST");
+  };
+  socket.onmessage = (e) => {
+    if (ws !== socket || !pending || ending || !useTrack.getState().active) return;
+    let result: TrackResult;
+    try { result = JSON.parse(e.data); } catch { changeState("LOST"); return; }
+    if (result.seq !== pending.seq || !["TRACKING", "SEARCHING", "LOST"].includes(result.state)) {
+      changeState("LOST"); return;
+    }
+    const frame = pending;
+    pending = null;
+    lastReply = now();
+    if (result.state === "TRACKING") {
+      const b = result.box, f = hfov();
+      if (!b || b.length !== 4 || !b.every(Number.isFinite)) { changeState("LOST"); return; }
+      if (!canTrack() || !f || currentCamera() !== cameraKey) { stopTracking(); return; }
+      changeState("TRACKING");
+      useTrack.setState({ box: b, height: frame.height });
+      const next = controlStep(control, [b[0] + b[2] / 2, b[1] + b[3] / 2],
+        frame.height, f, poseAt(frame.time) ?? frame.q, frame.time);
+      control = next.state;
+      want = next.want;
+    } else {
+      // Keep the last TRACKING box unchanged for either red state.
+      changeState(result.state);
+    }
+    if (result.state !== "LOST") schedule(null);
+  };
+}
+/** Exactly one JPEG in flight; the next capture follows its reply. */
+function schedule(init: Box | null) {
+  const v = video, token = generation;
+  if (!v || ending || useTrack.getState().state === "LOST") return;
+  const capture = (time: number) => {
+    callback = fallback = null;
+    if (token !== generation || ending || !ws || ws.readyState !== WebSocket.OPEN || pending) return;
+    if (!v.videoWidth || v.readyState < 2 || v.paused || v.ended) { stopTracking(); return; }
+    const q = poseAt(time) ?? useStore.getState().status?.camera_pose.quat;
+    if (!q) { stopTracking(); return; }
+    const canvas = document.createElement("canvas");
+    canvas.width = WIDTH;
+    canvas.height = Math.round(WIDTH * v.videoHeight / v.videoWidth);
+    canvas.getContext("2d")!.drawImage(v, 0, 0, WIDTH, canvas.height);
+    const frame: TrackFrame = { seq: ++seq, jpeg: canvas.toDataURL("image/jpeg", 0.7).split(",")[1], init_box: init };
+    pending = { seq: frame.seq, time, height: canvas.height, q };
+    useTrack.setState({ height: canvas.height });
+    ws.send(JSON.stringify(frame));
+  };
+  if (typeof v.requestVideoFrameCallback === "function") {
+    callback = v.requestVideoFrameCallback((_t, meta) => {
+      const m = meta as VideoFrameCallbackMetadata & { captureTime?: number };
+      capture(m.captureTime !== undefined ? m.captureTime / 1000 : m.presentationTime / 1000 - FALLBACK_CAPTURE_DELAY);
+    });
+  } else fallback = setTimeout(() => capture(now() - FALLBACK_CAPTURE_DELAY), 1000 / 30);
+}
+/** Called by the 50 Hz teleop sender. Physical/manual input wins immediately. */
+export function trackCommand(manual: boolean): Omit<TeleopCmd, "seq"> | null {
+  const t = now(), dt = lastTick ? Math.min(t - lastTick, 0.04) : 0.02;
+  lastTick = t;
+  if (manual) {
+    drag = null;
+    if (useTrack.getState().active) {
+      // Release automatic control before this same tick's manual command.
+      finish();
+      return { mode: "cartesian", frame: "base", axes: [0, 0, 0, 0, 0, 0],
+        speed_scale: 1, deadman: false, target_pos: null };
+    }
+    if (useTrack.getState().selection) finish();
+    return null;
+  }
+  if (!useTrack.getState().active) return null;
+  if (!ending) {
+    if (currentCamera() !== cameraKey || (useTrack.getState().state === "TRACKING" && !canTrack())) stopTracking();
+    else if (useTrack.getState().state !== "LOST" && t - lastReply > REPLY_TIMEOUT) changeState("LOST");
+  }
+  const tracking = !ending && useTrack.getState().state === "TRACKING";
+  speed = ramp(speed, tracking ? want : [0, 0], dt);
+  const deadman = tracking || speed.some((v) => Math.abs(v) > 1e-12);
+  const q = useStore.getState().status?.camera_pose.quat;
+  const cmd: Omit<TeleopCmd, "seq"> = {
+    mode: "cartesian", frame: "base", axes: q ? trackingAxes(speed, q) : [0, 0, 0, 0, 0, 0],
+    speed_scale: 1, deadman: deadman && !!q, target_pos: null,
+  };
+  if (ending && !deadman) queueMicrotask(() => { if (ending) finish(); });
+  return cmd;
+}
+
+export function useTrackingMonitor(ref: RefObject<HTMLVideoElement | null>) {
+  const view = useTrack();
+  useStore((s) => s.status); useStore((s) => s.cameras); useStore((s) => s.conn);
+  useEffect(() => {
+    video = ref.current;
+    const v = video!;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let request: AbortController | null = null;
+    const poll = async () => {
+      request = new AbortController();
+      const timeout = setTimeout(() => request?.abort(), 2000);
+      try {
+        const response = await fetch("/api/track/status", { signal: request.signal });
+        const status = response.ok ? await response.json() : null;
+        if (!disposed) useTrack.setState({ modelReady: status?.ready === true });
+      } catch { if (!disposed) useTrack.setState({ modelReady: false }); }
+      finally { clearTimeout(timeout); if (!disposed) timer = setTimeout(poll, 1000); }
+    };
+    void poll();
+    const ready = () => useTrack.setState({ ready: !!v.srcObject && v.readyState >= 2 && !v.paused && !v.ended });
+    const ended = () => { useTrack.setState({ ready: false }); stopTracking(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") stopTracking(); };
+    v.addEventListener("playing", ready);
+    for (const event of ["emptied", "pause", "ended"]) v.addEventListener(event, ended);
+    window.addEventListener("keydown", esc);
+    return () => {
+      disposed = true; clearTimeout(timer); request?.abort();
+      stopTracking(); video = null; useTrack.setState({ ready: false, modelReady: false });
+      v.removeEventListener("playing", ready);
+      for (const event of ["emptied", "pause", "ended"]) v.removeEventListener(event, ended);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [ref]);
+  return { ...view, canSelect: canTrack(), pointerDown, pointerMove, pointerUp, pointerCancel };
+}
+function coordinates(e: PointerEvent<HTMLDivElement>): Pair {
+  const r = e.currentTarget.getBoundingClientRect();
+  const h = video ? Math.round(WIDTH * video.videoHeight / video.videoWidth) : 360;
+  return [clamp((e.clientX - r.left) / r.width * WIDTH, 0, WIDTH), clamp((e.clientY - r.top) / r.height * h, 0, h)];
+}
+function pointerDown(e: PointerEvent<HTMLDivElement>) {
+  if (!canTrack() || e.button !== 0) return;
+  drag = coordinates(e);
+  e.currentTarget.setPointerCapture(e.pointerId);
+  useTrack.setState({ selection: [...drag, 0, 0], height: Math.round(WIDTH * video!.videoHeight / video!.videoWidth) });
+}
+function pointerMove(e: PointerEvent<HTMLDivElement>) {
+  if (!drag) return;
+  if (!canTrack()) { pointerCancel(); return; }
+  const p = coordinates(e);
+  useTrack.setState({ selection: [Math.min(p[0], drag[0]), Math.min(p[1], drag[1]), Math.abs(p[0] - drag[0]), Math.abs(p[1] - drag[1])] });
+}
+function pointerUp(e: PointerEvent<HTMLDivElement>) {
+  if (!drag) return;
+  pointerMove(e);
+  const b = useTrack.getState().selection;
+  pointerCancel();
+  if (b && Math.min(b[2], b[3]) >= MIN_BOX_SIDE && canTrack()) {
+    const x = Math.round(b[0]), y = Math.round(b[1]);
+    start([x, y, Math.round(b[0] + b[2]) - x, Math.round(b[1] + b[3]) - y]);
+  }
+}
+function pointerCancel() { drag = null; useTrack.setState({ selection: null }); }

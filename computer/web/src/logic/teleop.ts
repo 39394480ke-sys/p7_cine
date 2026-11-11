@@ -3,6 +3,7 @@
 // pi/executor/teleop.py). The gamepad is read in the same loop.
 
 import type { TeleopCmd } from "../contracts";
+import { trackCommand } from "./track";
 import { readPad } from "./gamepad";
 import { gates } from "./gating";
 import { sendTeleop } from "./link";
@@ -36,9 +37,17 @@ function tick(): void {
   const g = gates(s.conn, s.status, s.clientId, s.cameras, s.tab, s.mode, s.target);
 
   // gamepad: never in joint mode; the first source to start keeps control until it is fully released
-  const pad = readPad(s.mode === "target");
+  const pad = readPad(false); // detect every physical input, including the target-lock right stick
+  const padInput = s.mode === "target" ? { ...pad.input, rot: [0, 0] as [number, number] } : pad.input;
   if (pad.connected !== s.padConnected) s.set({ padConnected: pad.connected });
-  let source = s.source;
+  const manual = !!s.screenHeld || pad.active || (s.source !== "track" && !isZero(s.input));
+  const tracked = trackCommand(manual);
+  if (tracked && g.mine) {
+    s.set({ source: tracked.deadman ? "track" : null });
+    sendTeleop(tracked);
+    if (!manual) return;
+  }
+  let source = s.source === "track" ? null : s.source;
   if (source === "pad" && !pad.active) {
     source = null;
     s.set({ source: null, input: ZERO_INPUT });
@@ -46,7 +55,7 @@ function tick(): void {
   if (source === null && s.screenHeld) source = "screen";
   if (source === null && pad.active && s.mode !== "joint" && g.teleop) source = "pad";
   if (source !== s.source) s.set({ source });
-  if (source === "pad") s.set({ input: { ...ZERO_INPUT, ...pad.input } });
+  if (source === "pad") s.set({ input: { ...ZERO_INPUT, ...padInput } });
 
   if (!g.mine) return;
   const input = useStore.getState().input;

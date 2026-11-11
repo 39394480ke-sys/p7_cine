@@ -10,7 +10,7 @@ import type { CameraProfile, KeyPose, Project, RobotStatus } from "../contracts"
 export type Conn = "connecting" | "online" | "offline";
 export type Mode = "joint" | "ee" | "target";
 export type Frame = "camera" | "base";
-export type Source = "screen" | "pad" | null;
+export type Source = "screen" | "pad" | "track" | null;
 export type Overlay = null | "disable" | "save" | "pad" | "settings" | "library";
 export type ViewPreset = "reset" | "front" | "top" | "follow";
 export type Vec2 = [number, number];

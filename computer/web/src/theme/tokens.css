@@ -53,3 +53,39 @@
   --btn-h: 34px;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
+
+.tracking-box {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+.tracking-corner {
+  position: absolute;
+  width: min(22px, 30%);
+  height: min(22px, 30%);
+  border: 0 solid currentColor;
+  box-sizing: border-box;
+}
+.tracking-corner.tl { top: 0; left: 0; border-top-width: 3px; border-left-width: 3px; }
+.tracking-corner.tr { top: 0; right: 0; border-top-width: 3px; border-right-width: 3px; }
+.tracking-corner.bl { bottom: 0; left: 0; border-bottom-width: 3px; border-left-width: 3px; }
+.tracking-corner.br { bottom: 0; right: 0; border-bottom-width: 3px; border-right-width: 3px; }
+.tracking-cancel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: var(--bg-sunken); /* dark × on a filled circle in the box colour */
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}

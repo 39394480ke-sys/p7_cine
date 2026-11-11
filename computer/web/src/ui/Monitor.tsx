@@ -2,13 +2,19 @@
 // cross and the rule-of-thirds grid drawn over the actual picture.
 
 import { useEffect, useRef, useState } from "react";
+import { stopTracking, useTrackingMonitor, useTrack } from "../logic/track";
 import { useStore } from "../logic/store";
+
 
 export function Monitor() {
   const grid = useStore((s) => s.grid);
   const cross = useStore((s) => s.cross);
   const set = useStore((s) => s.set);
   const video = useRef<HTMLVideoElement>(null);
+  const tracking = useTrackingMonitor(video);
+  // Selection preview and TRACKING are green; SEARCHING and LOST are red.
+  const boxColor = (index: number) =>
+    index === 1 || tracking.state === "TRACKING" ? "var(--ok)" : "var(--danger)";
   const area = useRef<HTMLDivElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -40,6 +46,8 @@ export function Monitor() {
   }, []);
 
   const pick = async (id: string) => {
+    stopTracking();
+    useTrack.setState({ready:false,box:null});
     setSrc(id);
     setError("");
     stream.current?.getTracks().forEach((t) => t.stop());
@@ -78,7 +86,8 @@ export function Monitor() {
         <button className={`btn sm ${cross ? "on" : ""}`} type="button" onClick={() => set({ cross: !cross })}>十字</button>
       </div>
       <div ref={area} style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-sunken)" }}>
-        <div style={{
+        <div onPointerDown={tracking.pointerDown} onPointerMove={tracking.pointerMove} onPointerUp={tracking.pointerUp} onPointerCancel={tracking.pointerCancel} style={{
+          touchAction: tracking.canSelect ? "none" : "auto", cursor: tracking.canSelect ? "crosshair" : undefined,
           position: "relative", width: box.w, height: box.h, overflow: "hidden", borderRadius: 2,
           background: "repeating-linear-gradient(135deg, #17191c 0 12px, #141619 12px 24px)",
         }}>
@@ -91,6 +100,17 @@ export function Monitor() {
               <span style={{ fontSize: "var(--fs-sm)", color: error ? "var(--warn)" : undefined }}>{error || "在右上角选择视频源"}</span>
             </div>
           )}
+          {([tracking.box, tracking.selection] as const).map((b, index) => b && (
+            <div key={index} className="tracking-box" style={{
+              left: b[0] / 640 * 100 + "%", top: b[1] / tracking.height * 100 + "%",
+              width: b[2] / 640 * 100 + "%", height: b[3] / tracking.height * 100 + "%",
+              color: boxColor(index),
+            }}>
+              {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={"tracking-corner " + corner} />)}
+              {index === 0 && <button type="button" className="tracking-cancel" aria-label="取消跟踪"
+                style={{ background: boxColor(index) }} onPointerDown={(e) => e.stopPropagation()} onClick={stopTracking}>×</button>}
+            </div>
+          ))}
           {grid && ["33.333%", "66.666%"].map((p) => (
             <span key={p}>
               <i style={{ position: "absolute", left: p, top: 0, bottom: 0, width: 1, background: line }} />

@@ -18,6 +18,7 @@ class CameraProfile(Contract):
     com: Vec3  # centre of mass relative to tool0, metres, written by payload calibration
     calibrated_at: datetime | None = None  # empty: gravity compensation is not allowed
     mass_measured: float | None = None  # kitchen-scale weight, only compared with calibration
+    hfov_deg: float | None = None
     note: str = ""
 
     def is_calibrated(self) -> bool:

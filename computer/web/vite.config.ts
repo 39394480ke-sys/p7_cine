@@ -8,6 +8,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      "/ws/track": { target: "ws://127.0.0.1:8001", ws: true },
       "/api": "http://127.0.0.1:8001",
       "/static": "http://127.0.0.1:8001",
     },
