@@ -6,6 +6,7 @@ import {
   WIDTH,
   LOW_SCORE,
   LOW_SECONDS,
+  MAX_GROWTH,
   REPLY_TIMEOUT,
   SCORE_TAU,
   clamp,
@@ -50,7 +51,8 @@ let control = newControl(),
 let lastReply = 0,
   lowSince: number | null = null,
   lastTick = 0,
-  cameraKey = "";
+  cameraKey = "",
+  startArea = 1;
 let callback: number | null = null,
   fallback: ReturnType<typeof setTimeout> | null = null;
 const history: { time: number; q: Quat }[] = [];
@@ -138,6 +140,7 @@ function start(box: Box) {
   braking = false;
   yielded = false;
   cameraKey = currentCamera();
+  startArea = box[2] * box[3];
   lastReply = now();
   useTrack.setState({
     active: true,
@@ -195,6 +198,7 @@ function start(box: Box) {
       center[0] > WIDTH ||
       center[1] < 0 ||
       center[1] > frame.height ||
+      b[2] * b[3] > MAX_GROWTH * startArea ||
       (lowSince !== null && lastReply - lowSince >= LOW_SECONDS)
     ) {
       stopTracking(true);
