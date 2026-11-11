@@ -173,7 +173,7 @@ export function canConnect(p: Project, from: string, to: string): boolean {
 // ── canvas layout ──────────────────────────────────────────────────────
 
 export const GRID = 20; // px, nodes snap to this
-const GAP_X = 260; // px between nodes laid out in a row
+const GAP_X = 320; // px between nodes laid out in a row (room for the line and its label)
 const GAP_Y = 120; // px, nodes that are not in the chain go below it
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 

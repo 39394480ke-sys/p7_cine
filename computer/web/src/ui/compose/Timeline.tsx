@@ -1,19 +1,24 @@
 // Timeline under the canvas (user doc, 编排页 时间轴):
 // - ruler and playhead: click or drag on it, the ghost arm in the 3D view shows that moment;
-// - "运动时间": one block per interval (drag its right edge to change the duration, never below
+// - "运动时间": one block per interval, in the tone of its canvas line (drag its right edge to change the duration, never below
 //   the planner's minimum; later nodes move along) and one block per dwell;
-// - "变速曲线": the planned speed, read only in v1;
+// - "变速曲线": the planned speed, read only in v1, each interval in its colour;
 // - 匀速分配: share a total time over the chosen intervals by path length.
 
 import { useEffect, useRef, useState } from "react";
 import type { Edge } from "../../contracts";
 import { chainOrder, commit, evenSplit, pausePlayback, play, seek, totalTime, transient, useCompose } from "../../logic/compose";
 import { useStore } from "../../logic/store";
+import { segTones, type Tone } from "./segments";
 
-const LABEL_W = 72; // px, track labels on the left
+const LABEL_W = 56; // px, track labels on the left
+const CLIP_H = 26; // px, the 运动时间 track
+const CURVE_H = 34; // px, the 变速曲线 track
+const SMALL = { height: 22, padding: "0 8px", fontSize: "var(--fs-xs)" }; // the timeline's own small buttons
+const DWELL: Tone = { line: "#6b665a", fill: "#34322d", edge: "#4a463d" }; // a dwell is warm grey, the arm stands still
 const MIN_DURATION = 0.1; // s, when there is no plan yet
 
-interface Block { kind: "move" | "dwell"; id: string; label: string; t0: number; dur: number; edge?: Edge }
+interface Block { kind: "move" | "dwell"; id: string; label: string; t0: number; dur: number; tone: Tone; edge?: Edge }
 
 /** Width of an element that may appear later (the timeline only shows once there is a chain). */
 function useWidth() {
@@ -48,8 +53,8 @@ const ICON: Record<string, string> = {
 function Btn({ icon, label, on, disabled, onClick }: { icon: string; label: string; on?: boolean; disabled?: boolean; onClick: () => void }) {
   return (
     <button className={`btn sm ${on ? "on" : ""}`} type="button" title={label} aria-label={label} disabled={disabled} onClick={onClick}
-      style={{ width: 30, padding: 0 }}>
-      <svg width={12} height={12} viewBox="0 0 16 16" fill="currentColor"><path d={ICON[icon]} /></svg>
+      style={{ width: 24, height: 22, padding: 0 }}>
+      <svg width={10} height={10} viewBox="0 0 16 16" fill="currentColor"><path d={ICON[icon]} /></svg>
     </button>
   );
 }
@@ -61,7 +66,7 @@ function Transport() {
   const total = totalTime(plan);
   const off = total === null;
   return (
-    <span className="row" style={{ gap: 3 }} title="只播放影子，真机不动">
+    <span className="row" style={{ gap: 2 }} title="只播放影子，真机不动">
       <Btn icon="start" label="回到起点" disabled={off} onClick={() => seek(0)} />
       <Btn icon="back" label="倒放" on={playing < 0} disabled={off} onClick={() => play(-1)} />
       <Btn icon="pause" label="暂停" disabled={off || playing === 0} onClick={pausePlayback} />
@@ -85,25 +90,26 @@ export function Timeline() {
   const order = project ? chainOrder(project) : null;
   if (!project || !order || order.length < 2) {
     return (
-      <div className="dim" style={{ height: 132, flex: "none", display: "flex", alignItems: "center", justifyContent: "center", borderTop: "1px solid var(--line)" }}>
+      <div className="dim" style={{ height: 100, flex: "none", display: "flex", alignItems: "center", justifyContent: "center", borderTop: "1px solid var(--line)" }}>
         {project ? "节点连成一条链以后，这里显示时间轴" : ""}
       </div>
     );
   }
 
   const edgeAfter = new Map((project.edges ?? []).map((e) => [e.from, e]));
+  const tones = segTones(project);
   const minDur = new Map((plan?.intervals ?? []).map((iv) => [`${iv.from}>${iv.to}`, iv.min_duration]));
   const blocks: Block[] = [];
   let t = 0;
   order.forEach((n, i) => {
     const stop = i === 0 || i === order.length - 1 || !!n.stop;
     if (stop && (n.dwell ?? 0) > 0) {
-      blocks.push({ kind: "dwell", id: n.id, label: `停 ${n.name}`, t0: t, dur: n.dwell! });
+      blocks.push({ kind: "dwell", id: n.id, label: `停 ${n.name}`, t0: t, dur: n.dwell!, tone: DWELL });
       t += n.dwell!;
     }
     const e = edgeAfter.get(n.id);
     if (e && i < order.length - 1) {
-      blocks.push({ kind: "move", id: e.id, label: `${n.name} → ${order[i + 1].name}`, t0: t, dur: e.duration, edge: e });
+      blocks.push({ kind: "move", id: e.id, label: `${n.name} → ${order[i + 1].name}`, t0: t, dur: e.duration, tone: tones.get(e.id)!, edge: e });
       t += e.duration;
     }
   });
@@ -152,9 +158,15 @@ export function Timeline() {
     window.addEventListener("pointerup", up);
   };
 
+  // speed samples every 0.05 s over the whole timeline, cut into one path per block
   const speeds = plan?.preview?.speeds ?? [];
   const vmax = Math.max(1e-6, ...speeds);
-  const curve = speeds.map((v, i) => `${i ? "L" : "M"}${x(Math.min(i * 0.05, total)).toFixed(1)} ${(34 - (v / vmax) * 30).toFixed(1)}`).join(" ");
+  const curves = speeds.length ? blocks.map((blk) => {
+    const i0 = Math.max(0, Math.floor(blk.t0 / 0.05));
+    const i1 = Math.min(speeds.length - 1, Math.ceil((blk.t0 + blk.dur) / 0.05));
+    const d = speeds.slice(i0, i1 + 1).map((v, k) => `${k ? "L" : "M"}${x(Math.min((i0 + k) * 0.05, total)).toFixed(1)} ${(CURVE_H - 3 - (v / vmax) * (CURVE_H - 7)).toFixed(1)}`).join(" ");
+    return { key: blk.kind + blk.id, d, color: blk.tone.line };
+  }) : [];
   const firstIssue = plan && !plan.ok ? plan.issues?.[0]?.message : null;
   const chosenTotal = blocks.filter((x) => chosen.includes(x.id)).reduce((s, x) => s + x.dur, 0);
   const line = (s: number | null, color: string) => s !== null && (
@@ -162,42 +174,44 @@ export function Timeline() {
   );
 
   return (
-    <div style={{ flex: "none", borderTop: "1px solid var(--line)", padding: "8px 12px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
-      <div className="row" style={{ minHeight: 28 }}>
-        <b>时间轴</b>
+    <div style={{ flex: "none", borderTop: "1px solid var(--line)", padding: "5px 12px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="row" style={{ minHeight: 24, gap: 10 }}>
+        <span className="lbl" style={{ width: LABEL_W - 10, flex: "none", fontSize: "var(--fs-xs)" }}>时间轴</span>
         <Transport />
-        {playhead !== null && <span className="mono" style={{ fontSize: "var(--fs-sm)", minWidth: 44 }}>{playhead.toFixed(1)} s</span>}
-        <span className="mono" style={{ fontSize: "var(--fs-sm)", color: firstIssue ? "var(--danger)" : "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        <span className="mono" style={{ fontSize: "var(--fs-sm)", whiteSpace: "nowrap" }}>
+          {playhead !== null ? playhead.toFixed(1) : "—"}<span className="dim"> / {total.toFixed(1)} s</span>
+        </span>
+        <span style={{ fontSize: "var(--fs-xs)", color: firstIssue ? "var(--danger)" : "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           title={firstIssue ?? undefined}>
-          {planning ? "编排中…" : firstIssue ?? `共 ${total.toFixed(1)} s`}
+          {planning ? "编排中…" : firstIssue ?? ""}
         </span>
         <span className="grow" />
         {split === null ? (
-          <button className="btn sm" type="button" disabled={!plan?.intervals?.length}
+          <button className="btn sm" type="button" style={SMALL} disabled={!plan?.intervals?.length}
             title={chosen.length === moves.length ? "全部区间" : `选中的 ${chosen.length} 个区间（Shift+点区间选范围）`}
             onClick={() => setSplit(chosenTotal.toFixed(1))}>匀速分配{chosen.length === moves.length ? "" : `（${chosen.length} 段）`}</button>
         ) : (
           <span className="row" style={{ gap: 4 }}>
-            <span className="lbl">总时长</span>
-            <input className="num" aria-label="匀速分配总时长" autoFocus style={{ width: 60 }} value={split} onChange={(e) => setSplit(e.target.value)}
+            <span className="lbl" style={{ fontSize: "var(--fs-xs)" }}>总时长</span>
+            <input className="num" aria-label="匀速分配总时长" autoFocus style={{ width: 56, height: 22 }} value={split} onChange={(e) => setSplit(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Escape") setSplit(null); if (e.key === "Enter") { const v = parseFloat(split); if (v > 0) evenSplit(chosen, v); setSplit(null); } }} />
-            <span className="lbl">s</span>
-            <button className="btn sm" type="button" onClick={() => { const v = parseFloat(split); if (v > 0) evenSplit(chosen, v); setSplit(null); }}>分配</button>
-            <button className="btn sm ghost" type="button" onClick={() => setSplit(null)}>取消</button>
+            <span className="lbl" style={{ fontSize: "var(--fs-xs)" }}>s</span>
+            <button className="btn sm" type="button" style={SMALL} onClick={() => { const v = parseFloat(split); if (v > 0) evenSplit(chosen, v); setSplit(null); }}>分配</button>
+            <button className="btn sm ghost" type="button" style={SMALL} onClick={() => setSplit(null)}>取消</button>
           </span>
         )}
-        {playhead !== null && <button className="btn sm ghost" type="button" onClick={() => useCompose.setState({ playhead: null, playing: 0, ghostQ: null, ghostKey: null })}>隐藏影子</button>}
+        {playhead !== null && <button className="btn sm ghost" type="button" style={SMALL} onClick={() => useCompose.setState({ playhead: null, playing: 0, ghostQ: null, ghostKey: null })}>隐藏影子</button>}
       </div>
       <div ref={attach} style={{ position: "relative", display: "flex", flexDirection: "column", gap: 4 }}>
-        <div style={{ position: "relative", height: 18, marginLeft: LABEL_W, cursor: "col-resize", touchAction: "none" }}
+        <div style={{ position: "relative", height: 14, marginLeft: LABEL_W, cursor: "col-resize", touchAction: "none" }}
           onPointerDown={scrub} onPointerMove={(e) => e.buttons && setPlayhead(e.clientX)}>
-          {Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step).map((s) => (
-            <span key={s} className="mono" style={{ position: "absolute", left: x(s), fontSize: "var(--fs-xs)", color: "var(--text-faint)", borderLeft: "1px solid var(--line-2)", paddingLeft: 3, height: 18 }}>{s}s</span>
+          {Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step).filter((s) => x(s) < px - 24).map((s) => (
+            <span key={s} className="mono" style={{ position: "absolute", left: x(s), fontSize: 10, lineHeight: "14px", color: "var(--text-faint)", borderLeft: "1px solid var(--line-2)", paddingLeft: 3, height: 14 }}>{s}s</span>
           ))}
         </div>
-        <div className="row" style={{ gap: 0, height: 34 }}>
-          <span className="lbl" style={{ width: LABEL_W, flex: "none" }}>运动时间</span>
-          <div style={{ position: "relative", flex: 1, height: 34 }}>
+        <div className="row" style={{ gap: 0, height: CLIP_H }}>
+          <span className="lbl" style={{ width: LABEL_W, flex: "none", fontSize: "var(--fs-xs)" }}>运动时间</span>
+          <div style={{ position: "relative", flex: 1, height: CLIP_H }}>
             {blocks.map((blk) => {
               const sel = blk.kind === "move" && (chosen.length < moves.length ? chosen.includes(blk.id) : selEdge === blk.id);
               const issue = blk.kind === "move" && plan?.issues?.some((i) => i.edge_id === blk.id);
@@ -209,25 +223,27 @@ export function Timeline() {
                     else useCompose.setState({ selection: { kind: "edge", id: blk.id }, rangeEnd: null });
                   }}
                   style={{
-                    position: "absolute", left: x(blk.t0), width: Math.max(x(blk.dur) - 2, 4), top: 0, bottom: 0, borderRadius: 4,
-                    background: blk.kind === "dwell" ? "repeating-linear-gradient(45deg,#2a2620,#2a2620 4px,#221f1a 4px,#221f1a 8px)" : sel ? "var(--selected)" : "var(--raised-2)",
-                    border: `1px solid ${issue ? "var(--danger)" : sel ? "var(--accent)" : blk.kind === "dwell" ? "#5a4a2a" : "var(--line-2)"}`,
+                    position: "absolute", left: x(blk.t0), width: Math.max(x(blk.dur) - 3, 4), top: 0, bottom: 0,
+                    background: blk.tone.fill,
+                    boxShadow: `inset 0 0 0 ${issue || sel ? 1.5 : 1}px ${issue ? "var(--danger)" : sel ? "var(--text)" : blk.tone.edge}`,
                     display: "flex", alignItems: "center", gap: 6, padding: "0 10px 0 8px", overflow: "hidden", cursor: "pointer", fontSize: "var(--fs-xs)",
+                    color: blk.kind === "dwell" ? "#b5ab92" : "#d6d8db",
                   }}>
-                  <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: blk.kind === "dwell" ? "var(--warn)" : "var(--text)" }}>{blk.label}</span>
-                  <span className="mono dim" style={{ marginLeft: "auto" }}>{blk.dur.toFixed(1)}s</span>
-                  <i onPointerDown={drag(blk)} title="拖动改时长" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 8, cursor: "ew-resize", background: "rgba(255,255,255,.06)" }} />
+                  <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{blk.label}</span>
+                  <span className="mono" style={{ marginLeft: "auto", opacity: 0.75 }}>{blk.dur.toFixed(1)} s</span>
+                  <i onPointerDown={drag(blk)} title="拖动改时长" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 7, cursor: "ew-resize" }} />
                 </div>
               );
             })}
           </div>
         </div>
-        <div className="row" style={{ gap: 0, height: 38 }}>
-          <span className="lbl" style={{ width: LABEL_W, flex: "none" }}>变速曲线</span>
-          <svg width={px} height={38} style={{ flex: "none", background: "var(--track)", borderRadius: 4, cursor: "col-resize", touchAction: "none" }}
+        <div className="row" style={{ gap: 0, height: CURVE_H }}>
+          <span className="lbl" style={{ width: LABEL_W, flex: "none", fontSize: "var(--fs-xs)" }}>变速曲线</span>
+          <svg width={px} height={CURVE_H} style={{ flex: "none", background: "var(--track)", borderRadius: 2, cursor: "col-resize", touchAction: "none" }}
             onPointerDown={scrub} onPointerMove={(e) => e.buttons && setPlayhead(e.clientX)}>
-            {blocks.slice(1).map((blk) => <line key={blk.kind + blk.id} x1={x(blk.t0)} x2={x(blk.t0)} y1={0} y2={38} stroke="#2b3036" />)}
-            {curve && <path d={curve} fill="none" stroke="var(--accent)" strokeWidth={1.5} />}
+            {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={0} x2={px} y1={CURVE_H * f} y2={CURVE_H * f} stroke="#1f2327" />)}
+            {blocks.slice(1).map((blk) => <line key={blk.kind + blk.id} x1={x(blk.t0)} x2={x(blk.t0)} y1={0} y2={CURVE_H} stroke="#2b3036" />)}
+            {curves.map((c) => <path key={c.key} d={c.d} fill="none" stroke={c.color} strokeWidth={1.5} />)}
           </svg>
         </div>
         {line(playhead, "var(--text)")}
