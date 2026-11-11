@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { selectTracking, stopTracking, useTrackingMonitor, useTrack } from "../logic/track";
 import { useStore } from "../logic/store";
+import { UNSURE_SCORE } from "../logic/trackControl";
 
 export function Monitor() {
   const grid = useStore((s) => s.grid);
@@ -106,7 +107,7 @@ export function Monitor() {
             position: "absolute", pointerEvents: "none", boxSizing: "border-box",
             left: `${tracking.box[0]/640*100}%`, top: `${tracking.box[1]/tracking.height*100}%`,
             width: `${tracking.box[2]/640*100}%`, height: `${tracking.box[3]/tracking.height*100}%`,
-            border: `2px solid var(${tracking.lost ? "--danger" : tracking.score < 0.5 ? "--warn" : "--accent"})`,
+            border: `2px solid var(${tracking.lost ? "--danger" : tracking.score < UNSURE_SCORE ? "--warn" : "--accent"})`,
           }} />}
           {(tracking.lost || tracking.selecting) && <span style={{position:"absolute",left:8,bottom:8,color:`var(${tracking.lost ? "--danger" : "--accent"})`,background:"var(--bg-sunken)",padding:"4px 8px",pointerEvents:"none"}}>
             {tracking.lost ? "跟丢了，请重新框选" : "在画面上拖框选择目标"}

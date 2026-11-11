@@ -7,6 +7,7 @@ import {
   LOW_SCORE,
   LOW_SECONDS,
   REPLY_TIMEOUT,
+  SCORE_TAU,
   clamp,
   controlStep,
   newControl,
@@ -24,7 +25,7 @@ interface View {
   lost: boolean;
   box: Box | null;
   height: number;
-  score: number;
+  score: number; // low-passed, for the box colour only
   ready: boolean;
 }
 export const useTrack = create<View>(() => ({
@@ -168,7 +169,8 @@ function start(box: Box) {
     }
     const frame = pending;
     pending = null;
-    lastReply = now();
+    const dt = now() - lastReply;
+    lastReply += dt;
     const b = result.box;
     if (
       !b ||
@@ -180,7 +182,12 @@ function start(box: Box) {
       return;
     }
     const center: Pair = [b[0] + b[2] / 2, b[1] + b[3] / 2];
-    useTrack.setState({ box: b, score: result.score, height: frame.height });
+    const shown = useTrack.getState().score;
+    useTrack.setState({
+      box: b,
+      score: shown + (result.score - shown) * (1 - Math.exp(-dt / SCORE_TAU)),
+      height: frame.height,
+    });
     if (result.score < LOW_SCORE) lowSince ??= lastReply;
     else lowSince = null;
     if (
