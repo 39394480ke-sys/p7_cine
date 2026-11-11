@@ -9,14 +9,7 @@ export const FF_GAIN = 1,
   FF_GATE = (2 * Math.PI) / 180;
 export const MAX_SPEED = (30 * Math.PI) / 180,
   MAX_ACC = (60 * Math.PI) / 180;
-// Lost/colour thresholds from a real camera clip: on-target ViT scores were 0.24–0.6.
-export const LOW_SCORE = 0.3,
-  LOW_SECONDS = 0.3,
-  REPLY_TIMEOUT = 0.5;
-// ViT does not report a target that left the frame; it swells the box instead.
-export const MAX_GROWTH = 10; // box area over this multiple of the selected box = lost
-export const UNSURE_SCORE = 0.35, // smoothed score below this draws the box amber
-  SCORE_TAU = 0.3; // low-pass for the displayed score only
+export const REPLY_TIMEOUT = 0.5;
 export type Pair = [number, number];
 export type Box = NonNullable<TrackResult["box"]>;
 export type V3 = [number, number, number];

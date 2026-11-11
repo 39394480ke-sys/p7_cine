@@ -45,7 +45,7 @@ function tick(): void {
   if (tracked && g.mine) {
     s.set({ source: tracked.deadman ? "track" : null });
     sendTeleop(tracked);
-    return;
+    if (!manual) return;
   }
   let source = s.source === "track" ? null : s.source;
   if (source === "pad" && !pad.active) {
