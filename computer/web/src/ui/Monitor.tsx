@@ -12,6 +12,9 @@ export function Monitor() {
   const set = useStore((s) => s.set);
   const video = useRef<HTMLVideoElement>(null);
   const tracking = useTrackingMonitor(video);
+  // Selection preview and TRACKING are green; SEARCHING and LOST are red.
+  const boxColor = (index: number) =>
+    index === 1 || tracking.state === "TRACKING" ? "var(--ok)" : "var(--danger)";
   const area = useRef<HTMLDivElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -101,11 +104,11 @@ export function Monitor() {
             <div key={index} className="tracking-box" style={{
               left: b[0] / 640 * 100 + "%", top: b[1] / tracking.height * 100 + "%",
               width: b[2] / 640 * 100 + "%", height: b[3] / tracking.height * 100 + "%",
-              color: index === 1 || tracking.state === "TRACKING" ? "var(--ok)" : "var(--danger)",
+              color: boxColor(index),
             }}>
               {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={"tracking-corner " + corner} />)}
               {index === 0 && <button type="button" className="tracking-cancel" aria-label="取消跟踪"
-                onPointerDown={(e) => e.stopPropagation()} onClick={stopTracking}>×</button>}
+                style={{ background: boxColor(index) }} onPointerDown={(e) => e.stopPropagation()} onClick={stopTracking}>×</button>}
             </div>
           ))}
           {grid && ["33.333%", "66.666%"].map((p) => (
