@@ -460,7 +460,7 @@ export interface TrackFrame {
 }
 export interface TrackResult {
   seq: number;
+  state: "TRACKING" | "SEARCHING" | "LOST";
   box: [number, number, number, number] | null;
-  score: number;
   ms: number;
 }

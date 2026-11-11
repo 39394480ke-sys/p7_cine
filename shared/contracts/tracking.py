@@ -1,5 +1,5 @@
 """Browser ↔ local tracker messages; boxes are pixels in the transmitted JPEG."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 
@@ -17,6 +17,6 @@ class TrackFrame(Contract):
 
 class TrackResult(Contract):
     seq: int
+    state: Literal["TRACKING", "SEARCHING", "LOST"]
     box: PixelBox | None
-    score: float
     ms: float

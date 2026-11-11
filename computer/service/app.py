@@ -24,6 +24,7 @@ import logging
 import threading
 import urllib.error
 import urllib.request
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,7 +33,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter
 
-from computer.tracking import TrackingSession
+from computer.tracking import TrackingSession, models
 from shared.contracts import TrackFrame, CameraProfile, KeyPose, PlanResult, Project, RobotConfig
 from shared.library import Store
 from shared.planner import plan
@@ -64,24 +65,69 @@ def load_settings() -> Settings:
 
 def create_app() -> FastAPI:
     store = Store(DATA_DIR)
-    app = FastAPI(title="reBot_cine Mac")
+    active_track: tuple[WebSocket, TrackingSession] | None = None
+    track_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        models.start()
+        try:
+            yield
+        finally:
+            if active_track is not None:
+                socket, session = active_track
+                with suppress(RuntimeError):
+                    await socket.close(code=1001)
+                await asyncio.to_thread(session.close)
+
+    app = FastAPI(title="reBot_cine Mac", lifespan=lifespan)
+
+    @app.get("/api/track/status")
+    def track_status():
+        return {"ready": models.ready}
 
     @app.websocket("/ws/track")
     async def track(ws: WebSocket):
+        nonlocal active_track
         await ws.accept()
-        session = TrackingSession()
+        session = None
         try:
-            while True:
+            # Serialize replacement and wait for the former inference owner to finish.
+            async with track_lock:
+                if active_track is not None:
+                    old_ws, old_session = active_track
+                    active_track = None
+                    with suppress(RuntimeError):
+                        await old_ws.close(code=1000, reason="Tracking connection replaced")
+                    await asyncio.to_thread(old_session.close)
+                if not models.ready:
+                    await ws.close(code=1013, reason="Tracking models are not ready")
+                    return
+                session = TrackingSession()
+                active_track = (ws, session)
+            while active_track is not None and active_track[0] is ws:
                 frame = TrackFrame.model_validate_json(await ws.receive_text())
+                if active_track is None or active_track[0] is not ws:
+                    break
                 result = await asyncio.to_thread(session.process, frame)
-                await ws.send_text(result.model_dump_json())
+                if active_track is not None and active_track[0] is ws:
+                    await ws.send_text(result.model_dump_json())
         except WebSocketDisconnect:
             pass
-        except (ValueError, RuntimeError):
-            await ws.close(code=1008, reason="Invalid tracking frame")
+        except ValueError:
+            with suppress(RuntimeError):
+                await ws.close(code=1008, reason="Invalid tracking frame")
         except Exception:
-            log.exception("Tracking failed")
-            await ws.close(code=1011, reason="Tracking failed")
+            if active_track is not None and active_track[0] is ws:
+                log.exception("Tracking failed")
+                with suppress(RuntimeError):
+                    await ws.close(code=1011, reason="Tracking failed")
+        finally:
+            async with track_lock:
+                if session is not None:
+                    await asyncio.to_thread(session.close)
+                if active_track is not None and active_track[0] is ws:
+                    active_track = None
 
     @app.middleware("http")
     async def no_stale_page(request: Request, call_next):
