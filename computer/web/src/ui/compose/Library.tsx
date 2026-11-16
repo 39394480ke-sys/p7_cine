@@ -1,8 +1,9 @@
 // 工程库 window (user doc, 编排页): search by name, newest first; each row shows the name, when it
-// was saved and whether it is synced to the Pi, with open, copy, rename and delete.
+// was saved and whether it is synced to the Pi, with row opening and a menu for copy, rename and delete.
 // Deleting asks first and needs the Pi (the Pi keeps the project library).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Project } from "../../contracts";
 import { copyProject, isDirty, openProject, removeProject, renameProject, useCompose } from "../../logic/compose";
 import { useStore } from "../../logic/store";
@@ -15,12 +16,31 @@ function when(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function Row({ p }: { p: Project }) {
+function Row({ p, menuId, setMenuId }: { p: Project; menuId: string | null; setMenuId: (id: string | null) => void }) {
   const openId = useCompose((s) => s.project?.id);
   const unsynced = useStore((s) => s.unsynced.includes(p.id));
   const online = useStore((s) => s.conn === "online");
   const [renaming, setRenaming] = useState<string | null>(null);
   const isOpen = openId === p.id;
+  const more = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const menuOpen = menuId === p.id;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const outside = (e: PointerEvent) => {
+      if (!menu.current?.contains(e.target as Node) && !more.current?.contains(e.target as Node)) setMenuId(null);
+    };
+    const dismiss = () => setMenuId(null);
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [menuOpen, setMenuId]);
 
   const open = () => {
     if (!isOpen && isDirty(useCompose.getState()) && !confirm("当前工程还没保存，换工程会丢掉修改。继续？")) return;
@@ -37,7 +57,9 @@ function Row({ p }: { p: Project }) {
   };
 
   return (
-    <div className="row" style={{ padding: "8px 10px", borderRadius: "var(--r-sm)", background: isOpen ? "var(--selected)" : "#202428" }}>
+    <div className="row" role="button" tabIndex={0} onClick={open}
+      onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); open(); } }}
+      style={{ cursor: "pointer", padding: "8px 10px", borderRadius: "var(--r-sm)", background: isOpen ? "var(--selected)" : "#202428" }}>
       <div className="col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
         {renaming === null ? (
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -45,17 +67,41 @@ function Row({ p }: { p: Project }) {
           </span>
         ) : (
           <input className="txt" aria-label="新名字" autoFocus value={renaming} style={{ height: 28 }}
-            onChange={(e) => setRenaming(e.target.value)} onBlur={rename}
-            onKeyDown={(e) => { if (e.key === "Enter") void rename(); if (e.key === "Escape") setRenaming(null); }} />
+            onClick={(e) => e.stopPropagation()} onChange={(e) => setRenaming(e.target.value)} onBlur={rename}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void rename(); if (e.key === "Escape") setRenaming(null); }} />
         )}
         <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>
           {when(p.updated_at)} · <span style={{ color: unsynced ? "var(--warn)" : "var(--text-dim)" }}>{unsynced ? "未同步" : "已同步"}</span>
         </span>
       </div>
-      <button className="btn sm" type="button" onClick={open}>打开</button>
-      <button className="btn sm" type="button" onClick={() => void copyProject(p)}>复制</button>
-      <button className="btn sm" type="button" onClick={() => setRenaming(p.name)}>重命名</button>
-      <button className="btn sm outline-danger" type="button" disabled={!online} title={online ? "" : "要连着树莓派"} onClick={remove}>删除</button>
+      <button ref={more} className="btn sm" type="button" aria-label="更多" aria-haspopup="menu" aria-expanded={menuOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          setPosition({ left: Math.max(8, Math.min(r.right - 148, window.innerWidth - 156)),
+            top: Math.max(8, r.bottom + 124 <= window.innerHeight ? r.bottom + 4 : r.top - 124) });
+          setMenuId(menuOpen ? null : p.id);
+        }}>
+        <svg width={16} height={16} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M4 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M9.5 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M15 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0" />
+        </svg>
+      </button>
+      {menuOpen && createPortal(
+        <div ref={menu} role="menu" aria-label="工程操作" onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") { setMenuId(null); more.current?.focus(); }
+          }} style={{ position: "fixed", ...position, width: 148, padding: 6, zIndex: 1000,
+            display: "flex", flexDirection: "column", gap: 4, maxHeight: "calc(100vh - 16px)", overflowY: "auto",
+            background: "var(--raised)", border: "1px solid var(--line-2)", borderRadius: "var(--r-card)", boxShadow: "var(--shadow)" }}>
+          <button className="btn sm" role="menuitem" type="button" autoFocus
+            onClick={() => { setMenuId(null); void copyProject(p); }}>复制</button>
+          <button className="btn sm" role="menuitem" type="button"
+            onClick={() => { setMenuId(null); setRenaming(p.name); }}>重命名</button>
+          <button className="btn sm outline-danger" role="menuitem" type="button" disabled={!online} title={online ? "" : "要连着树莓派"}
+            onClick={() => { setMenuId(null); void remove(); }}>删除</button>
+        </div>, document.body,
+      )}
     </div>
   );
 }
@@ -63,11 +109,12 @@ function Row({ p }: { p: Project }) {
 export function Library() {
   const projects = useStore((s) => s.projects);
   const [q, setQ] = useState("");
+  const [menuId, setMenuId] = useState<string | null>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { if (menuId) setMenuId(null); else close(); } };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, []);
+  }, [menuId]);
   const shown = projects
     .filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -78,12 +125,11 @@ export function Library() {
           <h4>工程库</h4>
           <button className="btn sm" type="button" onClick={close}>关闭</button>
         </div>
-        <input className="txt" aria-label="搜索工程" placeholder="按名字搜索" autoFocus value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="txt" aria-label="搜索工程" placeholder="搜索工程" autoFocus value={q} onChange={(e) => setQ(e.target.value)} />
         <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
           {shown.length === 0 && <span className="dim" style={{ padding: 8 }}>{projects.length ? "没有名字里带这个的工程" : "还没有工程"}</span>}
-          {shown.map((p) => <Row key={p.id} p={p} />)}
+          {shown.map((p) => <Row key={p.id} p={p} menuId={menuId} setMenuId={setMenuId} />)}
         </div>
-        <span className="lbl">工程存在本机；点工程栏的"同步工程"才和树莓派对一次，较晚保存的那份留下。</span>
       </div>
     </div>
   );

@@ -149,8 +149,6 @@ export function View3D() {
         <button className="btn sm" type="button" onClick={() => preset("front")}>正视</button>
         <button className="btn sm" type="button" onClick={() => preset("top")}>俯视</button>
         <button className="btn sm" type="button" onClick={() => preset("follow")}>跟随相机</button>
-        <span className="grow" />
-        <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-faint)" }}>拖动旋转 · 右键平移 · 滚轮缩放</span>
       </div>
       <div style={{ flex: 1, minHeight: 0, position: "relative", background: "radial-gradient(ellipse at 50% 40%, #1a1e22, #131619 75%)" }}>
         <Canvas camera={{ position: PRESETS.reset.pos, up: [0, 0, 1], fov: 40, near: 0.01, far: 50 }} dpr={[1, 2]}>

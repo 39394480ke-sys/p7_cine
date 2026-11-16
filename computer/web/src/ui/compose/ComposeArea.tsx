@@ -115,11 +115,19 @@ function ProjectBar() {
           }}>另存为</button>
           <button className="btn sm" type="button" onClick={exportProject}>导出</button>
           <span className="grow" />
-          <button className="btn sm ghost" type="button" disabled={!canUndo} title="撤销 ⌘Z" onClick={undo}>撤销</button>
-          <button className="btn sm ghost" type="button" disabled={!canRedo} title="重做 ⇧⌘Z" onClick={redo}>重做</button>
+          <button className="btn sm ghost" type="button" disabled={!canUndo} aria-label="撤销" title="撤销 ⌘Z" onClick={undo}>
+            <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 2 2 6l4 4M2 6h7a4 4 0 0 1 0 8" />
+            </svg>
+          </button>
+          <button className="btn sm ghost" type="button" disabled={!canRedo} aria-label="重做" title="重做 ⇧⌘Z" onClick={redo}>
+            <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 2 2 6l4 4M2 6h7a4 4 0 0 1 0 8" transform="translate(16 0) scale(-1 1)" />
+            </svg>
+          </button>
           <span className="lbl" style={{ color: state === "已同步" ? "var(--text-dim)" : "var(--warn)" }}>{state}</span>
           <button className="btn sm" type="button" disabled={!dirty} title="保存到本机 ⌘S" onClick={() => void save()}>保存</button>
-          <button className="btn sm" type="button" disabled={!online || syncing} title={online ? "和树莓派对一次工程" : "要连着树莓派"}
+          <button className="btn sm" type="button" disabled={!online || syncing} title={online ? "和树莓派对一次，较晚保存的那份留下" : "要连着树莓派才能和树莓派对一次，较晚保存的那份留下"}
             onClick={sync}>{syncing ? "同步中…" : "同步工程"}</button>
         </>
       )}

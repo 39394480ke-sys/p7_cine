@@ -109,6 +109,8 @@ function SettingsDrawer() {
   const conn = useStore((s) => s.conn);
   const isSim = useStore((s) => s.status?.is_sim ?? true);
   const frustum = useStore((s) => s.frustum);
+  const grid = useStore((s) => s.grid);
+  const cross = useStore((s) => s.cross);
   const set = useStore((s) => s.set);
   const line = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } as const;
   return (
@@ -124,23 +126,32 @@ function SettingsDrawer() {
         <div style={{ flex: 1, overflow: "auto", padding: "18px 16px", display: "flex", flexDirection: "column", gap: 22 }}>
           <div className="col" style={{ gap: 10 }}>
             <span className="lbl">连接</span>
-            <div style={line}><span>树莓派地址</span><span className="mono" style={{ color: "#c3c8cd" }}>{address}</span></div>
-            <div style={line}>
-              <span style={{ fontSize: "var(--fs-sm)", color: "var(--text-dim)" }}>地址记在 Mac 的 data/computer/settings.json</span>
+            <div style={line}><span>树莓派地址</span><span className="mono" title="地址记在 Mac 的 data/computer/settings.json" style={{ color: "#c3c8cd" }}>{address}</span></div>
+            <div style={{ ...line, justifyContent: "flex-end" }}>
               <button className="btn" type="button" onClick={reconnect}>重新连接</button>
             </div>
             <div style={line}>
               <span>状态</span>
               <span className="row"><span className="dot" style={{ background: g.online ? "var(--ok)" : "var(--warn)" }} />{conn === "online" ? "已连接" : "重连中…"}</span>
             </div>
-            <div style={line}><span>断线自动重连</span><span className="dim">始终开启</span></div>
-            <div style={line}><span>运行模式</span><span className="dim">{isSim ? "仿真" : "真机"} · 由树莓派启动参数决定</span></div>
+            <div style={line}><span>运行模式</span><span className="dim" title="由树莓派启动参数决定">{isSim ? "仿真" : "真机"}</span></div>
           </div>
           <div className="col" style={{ gap: 10 }}>
             <span className="lbl">显示</span>
             <button type="button" onClick={() => set({ frustum: !frustum })}
               style={{ ...line, border: 0, background: "transparent", padding: 0, cursor: "pointer" }}>
               三维视图显示相机视锥<span className={`sw ${frustum ? "on" : ""}`} />
+            </button>
+          </div>
+          <div className="col" style={{ gap: 10 }}>
+            <span className="lbl">监视器</span>
+            <button type="button" role="switch" aria-checked={grid} onClick={() => set({ grid: !grid })}
+              style={{ ...line, border: 0, background: "transparent", padding: 0, cursor: "pointer" }}>
+              九宫格<span className={`sw ${grid ? "on" : ""}`} />
+            </button>
+            <button type="button" role="switch" aria-checked={cross} onClick={() => set({ cross: !cross })}
+              style={{ ...line, border: 0, background: "transparent", padding: 0, cursor: "pointer" }}>
+              中心十字<span className={`sw ${cross ? "on" : ""}`} />
             </button>
           </div>
           <CameraLibrary />

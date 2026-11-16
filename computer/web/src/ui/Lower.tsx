@@ -67,7 +67,7 @@ function ExecBar() {
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "6px 0" }}>
       <span style={{ maxWidth: 300, fontSize: "var(--fs-sm)", color: infoColor, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         title={info}>{info}</span>
-      <button className="btn" type="button" disabled={!g.upload || !traj || mismatch} onClick={upload}>下发</button>
+      <button className="btn" type="button" disabled={!g.upload || !traj || mismatch} onClick={upload}>下发轨迹</button>
       <button className="btn primary" type="button" disabled={!g.start || !uploaded} onClick={start}>开始</button>
       <button type="button" disabled={!g.pause} onClick={() => run("pause")} style={{
         width: 120, height: 40, borderRadius: 7, border: 0, fontSize: "var(--fs-lg)", fontWeight: 700, letterSpacing: ".12em",
@@ -105,12 +105,9 @@ function KeyPoses() {
   return (
     <div className="card" style={{ flex: "1 1 220px", maxWidth: 260, display: "flex", flexDirection: "column", gap: 10, padding: 12, minHeight: 0 }}>
       <b>关键姿态</b>
-      <button className="btn primary" type="button" style={{ height: 36 }} disabled={!g.saveKeypose} onClick={() => set({ overlay: "save" })}>
+      <button className="btn primary" type="button" style={{ height: 36 }} disabled={!g.saveKeypose} title={g.saveKeypose ? undefined : "保持或手推时可存"} onClick={() => set({ overlay: "save" })}>
         存为关键姿态
       </button>
-      <span style={{ fontSize: "var(--fs-xs)", lineHeight: 1.5, color: "var(--text-dim)" }}>
-        保持或手推时可存{tab === "compose" ? "；拖进画布变成节点" : ""}。点一下显示影子，机械臂不会动
-      </span>
       <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
         {poses.length === 0 && <span className="dim" style={{ fontSize: "var(--fs-sm)" }}>还没有关键姿态</span>}
         {poses.map((p, i) => (
@@ -151,7 +148,7 @@ export function Lower() {
       <div style={{ minHeight: 48, flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4, borderBottom: "1px solid var(--line)", margin: "12px 12px 0" }}>
         <button className={`tab ${tab === "find" ? "on" : ""}`} type="button" onClick={() => set({ tab: "find" })}>找机位</button>
         <button className={`tab ${tab === "compose" ? "on" : ""}`} type="button" onClick={() => set({ tab: "compose", screenHeld: null, source: null })}>
-          编排<span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-faint)", fontWeight: 400 }}>画布 + 时间轴</span>
+          编排
         </button>
         <span className="grow" />
         <ExecBar />

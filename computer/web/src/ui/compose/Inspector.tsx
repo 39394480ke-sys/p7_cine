@@ -43,9 +43,12 @@ function NodePanel({ n }: { n: Node }) {
       </label>
       {stop && (
         <label className="row" style={{ justifyContent: "space-between" }}>
-          <span>停留时长（秒）</span>
-          <Field num width={70} label="停留时长" value={(n.dwell ?? 0).toFixed(1)}
-            onCommit={(v) => { const x = num(v, 0); if (x !== null) updateNode(n.id, { dwell: x }); }} />
+          <span>停留时长</span>
+          <span className="row" style={{ gap: 4 }}>
+            <Field num width={70} label="停留时长" value={(n.dwell ?? 0).toFixed(1)}
+              onCommit={(v) => { const x = num(v, 0); if (x !== null) updateNode(n.id, { dwell: x }); }} />
+            <span className="dim">s</span>
+          </span>
         </label>
       )}
       <span className="lbl">复现方式</span>
@@ -91,9 +94,12 @@ function EdgePanel({ e }: { e: Edge }) {
         </label>
       )}
       <label className="row" style={{ justifyContent: "space-between" }}>
-        <span>时长（秒）</span>
-        <Field num width={70} label="时长" value={e.duration.toFixed(2)}
-          onCommit={(v) => { const x = num(v, 0.1); if (x !== null) updateEdge(e.id, { duration: x }); }} />
+        <span>时长</span>
+        <span className="row" style={{ gap: 4 }}>
+          <Field num width={70} label="时长" value={e.duration.toFixed(2)}
+            onCommit={(v) => { const x = num(v, 0.1); if (x !== null) updateEdge(e.id, { duration: x }); }} />
+          <span className="dim">s</span>
+        </span>
       </label>
       <button className="btn sm outline-danger" type="button" onClick={removeSelected}>删除连线</button>
     </div>

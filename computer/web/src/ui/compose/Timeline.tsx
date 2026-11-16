@@ -11,7 +11,6 @@ import { chainOrder, commit, evenSplit, pausePlayback, play, seek, totalTime, tr
 import { useStore } from "../../logic/store";
 import { segTones, type Tone } from "./segments";
 
-const LABEL_W = 56; // px, track labels on the left
 const CLIP_H = 26; // px, the 运动时间 track
 const CURVE_H = 34; // px, the 变速曲线 track
 const SMALL = { height: 22, padding: "0 8px", fontSize: "var(--fs-xs)" }; // the timeline's own small buttons
@@ -114,7 +113,7 @@ export function Timeline() {
     }
   });
   const total = Math.max(t, 0.1);
-  const px = Math.max(width - LABEL_W, 100);
+  const px = Math.max(width, 100);
   const x = (s: number) => (s / total) * px;
   const step = tickStep(total, px);
 
@@ -127,7 +126,7 @@ export function Timeline() {
 
   const setPlayhead = (clientX: number) => {
     const r = ref.current!.getBoundingClientRect();
-    const s = Math.max(0, Math.min(total, ((clientX - r.left - LABEL_W) / px) * total));
+    const s = Math.max(0, Math.min(total, ((clientX - r.left) / px) * total));
     seek(s);
   };
   const scrub = (ev: React.PointerEvent) => {
@@ -170,13 +169,12 @@ export function Timeline() {
   const firstIssue = plan && !plan.ok ? plan.issues?.[0]?.message : null;
   const chosenTotal = blocks.filter((x) => chosen.includes(x.id)).reduce((s, x) => s + x.dur, 0);
   const line = (s: number | null, color: string) => s !== null && (
-    <div style={{ position: "absolute", top: 0, bottom: 0, left: LABEL_W + x(s), width: 2, marginLeft: -1, background: color, pointerEvents: "none" }} />
+    <div style={{ position: "absolute", top: 0, bottom: 0, left: x(s), width: 2, marginLeft: -1, background: color, pointerEvents: "none" }} />
   );
 
   return (
-    <div style={{ flex: "none", borderTop: "1px solid var(--line)", padding: "5px 12px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
+    <div role="group" aria-label="时间轴" style={{ flex: "none", borderTop: "1px solid var(--line)", padding: "5px 12px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
       <div className="row" style={{ minHeight: 24, gap: 10 }}>
-        <span className="lbl" style={{ width: LABEL_W - 10, flex: "none", fontSize: "var(--fs-xs)" }}>时间轴</span>
         <Transport />
         <span className="mono" style={{ fontSize: "var(--fs-sm)", whiteSpace: "nowrap" }}>
           {playhead !== null ? playhead.toFixed(1) : "—"}<span className="dim"> / {total.toFixed(1)} s</span>
@@ -203,14 +201,13 @@ export function Timeline() {
         {playhead !== null && <button className="btn sm ghost" type="button" style={SMALL} onClick={() => useCompose.setState({ playhead: null, playing: 0, ghostQ: null, ghostKey: null })}>隐藏影子</button>}
       </div>
       <div ref={attach} style={{ position: "relative", display: "flex", flexDirection: "column", gap: 4 }}>
-        <div style={{ position: "relative", height: 14, marginLeft: LABEL_W, cursor: "col-resize", touchAction: "none" }}
+        <div style={{ position: "relative", height: 14, cursor: "col-resize", touchAction: "none" }}
           onPointerDown={scrub} onPointerMove={(e) => e.buttons && setPlayhead(e.clientX)}>
           {Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step).filter((s) => x(s) < px - 24).map((s) => (
             <span key={s} className="mono" style={{ position: "absolute", left: x(s), fontSize: 10, lineHeight: "14px", color: "var(--text-faint)", borderLeft: "1px solid var(--line-2)", paddingLeft: 3, height: 14 }}>{s}s</span>
           ))}
         </div>
-        <div className="row" style={{ gap: 0, height: CLIP_H }}>
-          <span className="lbl" style={{ width: LABEL_W, flex: "none", fontSize: "var(--fs-xs)" }}>运动时间</span>
+        <div role="group" aria-label="运动时间" className="row" style={{ gap: 0, height: CLIP_H }}>
           <div style={{ position: "relative", flex: 1, height: CLIP_H }}>
             {blocks.map((blk) => {
               const sel = blk.kind === "move" && (chosen.length < moves.length ? chosen.includes(blk.id) : selEdge === blk.id);
@@ -238,8 +235,7 @@ export function Timeline() {
           </div>
         </div>
         <div className="row" style={{ gap: 0, height: CURVE_H }}>
-          <span className="lbl" style={{ width: LABEL_W, flex: "none", fontSize: "var(--fs-xs)" }}>变速曲线</span>
-          <svg width={px} height={CURVE_H} style={{ flex: "none", background: "var(--track)", borderRadius: 2, cursor: "col-resize", touchAction: "none" }}
+          <svg aria-label="变速曲线" width={px} height={CURVE_H} style={{ flex: "none", background: "var(--track)", borderRadius: 2, cursor: "col-resize", touchAction: "none" }}
             onPointerDown={scrub} onPointerMove={(e) => e.buttons && setPlayhead(e.clientX)}>
             {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={0} x2={px} y1={CURVE_H * f} y2={CURVE_H * f} stroke="#1f2327" />)}
             {blocks.slice(1).map((blk) => <line key={blk.kind + blk.id} x1={x(blk.t0)} x2={x(blk.t0)} y1={0} y2={CURVE_H} stroke="#2b3036" />)}

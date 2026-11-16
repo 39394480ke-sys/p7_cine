@@ -10,22 +10,22 @@ import { run } from "../logic/link";
 
 const LABELS = {
   camera: {
-    p1: "位置平移", distName: "前后距离杆", distTop: "前 / +", distBot: "后 / −", pan: "画面平移",
+    p1: "位置平移", distTop: "前 / +", distBot: "后 / −",
     pu: "上", pd: "下", pl: "左", pr: "右",
-    rot: "转头 / 俯仰", ru: "抬头", rd: "低头", rl: "左转", rr: "右转",
-    roll: "地平线 / 横滚", rollL: "左滚 / −", rollR: "右滚 / +", hint2: "右摇杆 · RB / LB",
+    ru: "抬头", rd: "低头", rl: "左转", rr: "右转",
+    rollL: "左滚 / −", rollR: "右滚 / +",
   },
   base: {
     p1: "位置平移", distName: "X 前后", distTop: "前 · +X", distBot: "后 · −X", pan: "Y 左右 / Z 上下",
     pu: "上 · +Z", pd: "下 · −Z", pl: "左 · +Y", pr: "右 · −Y",
     rot: "绕 Z 转（左右）/ 绕 Y 转（上下）", ru: "上", rd: "下", rl: "左", rr: "右",
-    roll: "绕 X 转", rollL: "左 / −", rollR: "右 / +", hint2: "右摇杆 · RB / LB",
+    roll: "绕 X 转", rollL: "左 / −", rollR: "右 / +",
   },
   target: {
-    p1: "绕目标运动", distName: "靠近 / 远离目标", distTop: "靠近", distBot: "远离", pan: "绕目标转（方位角）/ 升降（仰角）",
+    p1: "绕目标运动", distTop: "靠近", distBot: "远离",
     pu: "升", pd: "降", pl: "向左绕", pr: "向右绕",
-    rot: "转头 / 俯仰", ru: "抬头", rd: "低头", rl: "左转", rr: "右转",
-    roll: "滚转", rollL: "左滚 / −", rollR: "右滚 / +", hint2: "右摇杆不用 · RB / LB",
+    ru: "抬头", rd: "低头", rl: "左转", rr: "右转",
+    rollL: "左滚 / −", rollR: "右滚 / +",
   },
 };
 
@@ -71,7 +71,7 @@ function ModeColumn({ locked }: { locked: boolean }) {
       </div>
       <div className="grow" />
       <div className="col">
-        <span className="lbl">当前生效输入</span>
+        <span className="lbl">输入</span>
         <div className="row" style={{ gap: 6 }}>
           <span style={pill(source === "screen")}>屏幕</span>
           <span style={pill(source === "pad")}>手柄</span>
@@ -176,18 +176,18 @@ function SixDofPanels({ enabled }: { enabled: boolean }) {
     <>
       <div className="card" style={{ flex: "1 1 340px", minWidth: 0, display: "flex", flexDirection: "column", padding: "10px 14px" }}>
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <b>{L.p1}</b><span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-faint)" }}>左摇杆 · RT / LT</span>
+          <b>{L.p1}</b>
         </div>
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 36, flexWrap: "wrap" }}>
           <div className="col" style={{ alignItems: "center" }}>
-            <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{L.distName}</span>
+            {!target && frame === "base" && <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{LABELS.base.distName}</span>}
             <span style={{ fontSize: "var(--fs-sm)", fontWeight: 500 }}>{L.distTop}</span>
             <Slider id="dist" vertical value={input.dist} onValue={(v) => setInput({ dist: v })} enabled={enabled}
               live={padLive && !!input.dist} knob={38} style={{ width: 50, height: 190, borderRadius: 25 }} />
             <span style={{ fontSize: "var(--fs-sm)", fontWeight: 500 }}>{L.distBot}</span>
           </div>
           <div className="col" style={{ alignItems: "center", gap: 2 }}>
-            <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{L.pan}</span>
+            {!target && frame === "base" && <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{LABELS.base.pan}</span>}
             <Stick id="pan" value={input.pan} onValue={(v) => setInput({ pan: v })} enabled={enabled}
               live={padLive && !!(input.pan[0] || input.pan[1])} size={180} knob={56} labels={[L.pu, L.pd, L.pl, L.pr]} />
           </div>
@@ -196,10 +196,9 @@ function SixDofPanels({ enabled }: { enabled: boolean }) {
       <div className="card" style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", padding: "10px 14px" }}>
         <div className="row" style={{ justifyContent: "space-between" }}>
           <b style={{ fontSize: "var(--fs-md)" }}>绕相机光心旋转</b>
-          <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-faint)" }}>{L.hint2}</span>
         </div>
         <div className="col" style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{L.rot}</span>
+          {!target && frame === "base" && <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)" }}>{LABELS.base.rot}</span>}
           <Stick id="rot" value={input.rot} onValue={(v) => setInput({ rot: v })} enabled={enabled} dim={target}
             live={padLive && !!(input.rot[0] || input.rot[1])} size={136} knob={48} labels={[L.ru, L.rd, L.rl, L.rr]}>
             {target && (
@@ -209,7 +208,7 @@ function SixDofPanels({ enabled }: { enabled: boolean }) {
               }}>镜头自动对准目标</div>
             )}
           </Stick>
-          <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", marginTop: 4 }}>{L.roll}</span>
+          {!target && frame === "base" && <span style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", marginTop: 4 }}>{LABELS.base.roll}</span>}
           <Slider id="roll" value={input.roll} onValue={(v) => setInput({ roll: v })} enabled={enabled}
             live={padLive && !!input.roll} knob={34} ends={[L.rollL, L.rollR]} style={{ width: 290, height: 44, borderRadius: 22 }} />
         </div>

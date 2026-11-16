@@ -79,10 +79,10 @@ export function StatusBar() {
         <b style={{ fontSize: 15, letterSpacing: ".06em" }}>{isSim ? "仿真" : "真机"}</b>
         <span className="mono" style={{ fontSize: "var(--fs-xs)", fontWeight: 600 }}>{isSim ? "SIM" : "REAL"}</span>
       </div>
-      <div style={{ ...pillBase, minWidth: 112, background: "var(--raised)", border: `1px solid ${stateColor}` }}>
+      {conn === "online" && <div style={{ ...pillBase, minWidth: 112, background: "var(--raised)", border: `1px solid ${stateColor}` }}>
         <span className="dot" style={{ background: stateColor }} />
         <b style={{ fontSize: 15, color: stateColor }}>{stateText}</b>
-      </div>
+      </div>}
       <span className="sep" />
       <button className="btn ghost" type="button" onClick={() => set({ overlay: "settings" })}>
         <span className="dot" style={{ background: conn === "online" ? "var(--ok)" : "var(--warn)" }} />

@@ -9,7 +9,6 @@ import { useStore } from "../logic/store";
 export function Monitor() {
   const grid = useStore((s) => s.grid);
   const cross = useStore((s) => s.cross);
-  const set = useStore((s) => s.set);
   const video = useRef<HTMLVideoElement>(null);
   const tracking = useTrackingMonitor(video);
   // Selection preview and TRACKING are green; SEARCHING and LOST are red.
@@ -76,14 +75,11 @@ export function Monitor() {
       <div className="cardh">
         <h3>相机监视器</h3>
         <span className="grow" />
-        <label className="lbl" htmlFor="vsrc">视频源</label>
-        <select id="vsrc" value={src} onChange={(e) => pick(e.target.value)}>
+        <select id="vsrc" aria-label="视频源" value={src} onChange={(e) => pick(e.target.value)}>
           <option value="">未选择</option>
           {devices.every((d) => !d.deviceId) && <option value="default">默认摄像头（会请求权限）</option>}
           {devices.filter((d) => d.deviceId).map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `摄像头 ${i + 1}`}</option>)}
         </select>
-        <button className={`btn sm ${grid ? "on" : ""}`} type="button" onClick={() => set({ grid: !grid })}>九宫格</button>
-        <button className={`btn sm ${cross ? "on" : ""}`} type="button" onClick={() => set({ cross: !cross })}>十字</button>
       </div>
       <div ref={area} style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-sunken)" }}>
         <div onPointerDown={tracking.pointerDown} onPointerMove={tracking.pointerMove} onPointerUp={tracking.pointerUp} onPointerCancel={tracking.pointerCancel} style={{
@@ -94,11 +90,9 @@ export function Monitor() {
           <video ref={video} autoPlay muted playsInline
             onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth) setAspect(v.videoWidth / v.videoHeight); }}
             style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", display: src ? "block" : "none", background: "#000" }} />
-          {!src && (
-            <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, color: "var(--text-faint)" }}>
-              <span className="mono" style={{ fontSize: "var(--fs-xs)", letterSpacing: ".08em" }}>相机实时画面</span>
-              <span style={{ fontSize: "var(--fs-sm)", color: error ? "var(--warn)" : undefined }}>{error || "在右上角选择视频源"}</span>
-            </div>
+          {error && (
+            <span style={{ position: "absolute", bottom: 12, left: 12, right: 12, textAlign: "center",
+              fontSize: "var(--fs-sm)", color: "var(--warn)", pointerEvents: "none" }}>{error}</span>
           )}
           {([tracking.box, tracking.selection] as const).map((b, index) => b && (
             <div key={index} className="tracking-box" style={{

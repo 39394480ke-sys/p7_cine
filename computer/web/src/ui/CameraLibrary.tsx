@@ -130,10 +130,10 @@ export function CameraLibrary() {
           <div key={c.name} className="row" style={{ padding: "8px 10px", borderRadius: "var(--r-sm)", background: cur ? "var(--hover)" : "#202428", alignItems: "flex-start" }}>
             <div className="col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
               <span>{cameraLabel(c.name)}{cur && <span className="dim">（当前）</span>}</span>
-              <span className="mono" style={{ fontSize: "var(--fs-xs)", color: cal ? "var(--text-dim)" : "var(--warn)" }}>
-                {c.name === NO_CAMERA ? "装着支架、没装相机" : cal ? `已校准 · ${(c.mass * 1000).toFixed(0)} g` : "未校准"}
-                {c.name !== NO_CAMERA && ` · 偏移 ${p.map((v) => mm(v)).join(", ")} mm`}
-              </span>
+              {c.name !== NO_CAMERA && <span className="mono" style={{ fontSize: "var(--fs-xs)", color: cal ? "var(--text-dim)" : "var(--warn)" }}>
+                {cal ? `已校准 · ${(c.mass * 1000).toFixed(0)} g` : "未校准"}
+                {` · 偏移 ${p.map((v) => mm(v)).join(", ")} mm`}
+              </span>}
             </div>
             {c.name !== NO_CAMERA && (
               <>
