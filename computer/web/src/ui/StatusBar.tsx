@@ -59,6 +59,7 @@ export function StatusBar() {
   const isSim = useStore((s) => s.status?.is_sim ?? true);
   const conn = useStore((s) => s.conn);
   const address = useStore((s) => s.piAddress);
+  const tab = useStore((s) => s.tab);
   const pad = useStore((s) => s.padConnected);
   const set = useStore((s) => s.set);
   const [stateText, stateColor] = STATE_TEXT[g.state];
@@ -69,61 +70,65 @@ export function StatusBar() {
     background: "var(--raised)", color: on ? "var(--text)" : "var(--text-off)",
   });
   return (
-    <header style={{
-      minHeight: "var(--bar-h)", flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "8px 12px",
+    <header className="status-bar" style={{
+      minHeight: "var(--bar-h)", flex: "none", display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", gap: 12, padding: "8px 12px",
       background: "var(--bar)", borderBottom: "1px solid var(--line)", position: "relative", zIndex: 6,
     }}>
-      <div title="由树莓派启动参数决定，网页不能切换" style={{
-        ...pillBase, background: isSim ? "var(--accent)" : "var(--warn)", color: isSim ? "var(--accent-ink)" : "var(--warn-ink)",
-      }}>
-        <b style={{ fontSize: 15, letterSpacing: ".06em" }}>{isSim ? "仿真" : "真机"}</b>
-        <span className="mono" style={{ fontSize: "var(--fs-xs)", fontWeight: 600 }}>{isSim ? "SIM" : "REAL"}</span>
-      </div>
-      {conn === "online" && <div style={{ ...pillBase, minWidth: 112, background: "var(--raised)", border: `1px solid ${stateColor}` }}>
-        <span className="dot" style={{ background: stateColor }} />
-        <b style={{ fontSize: 15, color: stateColor }}>{stateText}</b>
-      </div>}
-      <span className="sep" />
-      <button className="btn ghost" type="button" onClick={() => set({ overlay: "settings" })}>
-        <span className="dot" style={{ background: conn === "online" ? "var(--ok)" : "var(--warn)" }} />
-        {conn === "online" ? "已连接" : conn === "connecting" ? "连接中…" : "重连中…"}
-        <span className="mono" style={{ fontSize: "var(--fs-sm)", color: "var(--text-dim)" }}>{address}</span>
-      </button>
-      <div className="row" style={{ padding: "0 4px" }}>
-        <span className="lbl">控制权</span>
-        {g.control === "mine" && <><span>本页</span><button className="btn sm" type="button" onClick={() => run("release_control")}>释放</button></>}
-        {g.control === "none" && <>
-          <span className="dim">无人持有</span>
-          <button className="btn sm primary" type="button" disabled={!g.online} onClick={() => run("acquire_control")}>获取控制权</button>
-        </>}
-        {g.control === "other" && (
-          <span style={{ height: 26, padding: "0 10px", display: "flex", alignItems: "center", borderRadius: 13, border: "1px solid var(--warn)", color: "var(--warn)", fontWeight: 600 }}>
-            只读 · 另一页面持有
-          </span>
-        )}
-      </div>
-      <div className="row" style={{ padding: "0 4px" }}>
-        <span className="lbl">手柄</span>
-        <span className="dot" style={{ background: pad ? "var(--ok)" : "var(--text-off)" }} />
-        <span>{pad ? "已连接" : "未连接"}</span>
-      </div>
-      <CameraMenu canSwitch={g.setCamera} />
-      <div className="grow" />
-      {g.stop && <button className="btn warn" type="button" onClick={() => run("pause")}>{g.stop}</button>}
-      <div className="col" style={{ alignItems: "flex-end", gap: 2 }}>
-        <button className="btn" type="button" disabled={!(hand ? g.handOff : g.handOn)}
-          onClick={() => run(hand ? "gravity_comp_off" : "gravity_comp_on")}>
-          手推<span className={`sw ${hand ? "on" : ""}`} />
+      <div className="status-devices">
+        <div title="由树莓派启动参数决定，网页不能切换" style={{
+          ...pillBase, background: isSim ? "var(--accent)" : "var(--warn)", color: isSim ? "var(--accent-ink)" : "var(--warn-ink)",
+        }}>
+          <b style={{ fontSize: 15, letterSpacing: ".06em" }}>{isSim ? "仿真" : "真机"}</b>
+          <span className="mono" style={{ fontSize: "var(--fs-xs)", fontWeight: 600 }}>{isSim ? "SIM" : "REAL"}</span>
+        </div>
+        {conn === "online" && <div style={{ ...pillBase, minWidth: 112, background: "var(--raised)", border: `1px solid ${stateColor}` }}>
+          <span className="dot" style={{ background: stateColor }} />
+          <b style={{ fontSize: 15, color: stateColor }}>{stateText}</b>
+        </div>}
+        <span className="sep" />
+        <button className="btn ghost" type="button" title={address} onClick={() => set({ overlay: "settings" })}>
+          <span className="dot" style={{ background: conn === "online" ? "var(--ok)" : "var(--warn)" }} />
+          {conn === "online" ? "已连接" : conn === "connecting" ? "连接中…" : "重连中…"}
         </button>
-        {g.handNeedsCalib && <span style={{ fontSize: "var(--fs-xs)", color: "var(--warn)" }}>当前相机未做负载校准</span>}
+        <div className="row" style={{ padding: "0 4px" }}>
+          {g.control === "mine" && <button className="btn sm" type="button" onClick={() => run("release_control")}>释放控制权</button>}
+          {g.control === "none" && <>
+            <button className="btn sm primary" type="button" disabled={!g.online} onClick={() => run("acquire_control")}>获取控制权</button>
+          </>}
+          {g.control === "other" && (
+            <span style={{ height: 26, padding: "0 10px", display: "flex", alignItems: "center", borderRadius: 13, border: "1px solid var(--warn)", color: "var(--warn)", fontWeight: 600 }}>
+              只读 · 另一页面持有
+            </span>
+          )}
+        </div>
+        <div className="row" title={pad ? "已连接" : "未连接"} style={{ padding: "0 4px" }}>
+          <span className="lbl">手柄</span>
+          <span className="dot" style={{ background: pad ? "var(--ok)" : "var(--text-off)" }} />
+        </div>
+        <CameraMenu canSwitch={g.setCamera} />
       </div>
-      <div style={{ display: "flex", border: "1px solid var(--line)", borderRadius: "var(--r)", overflow: "hidden" }}>
-        <button type="button" disabled={!g.enable} onClick={() => run("enable")}
-          style={{ ...pairBtn(g.enable), ...(g.enable ? { background: "var(--text)", color: "var(--bg)" } : {}) }}>使能</button>
-        <button type="button" disabled={!g.disable} title={g.disable ? "" : g.disableHint} onClick={() => set({ overlay: "disable" })}
-          style={{ ...pairBtn(g.disable), borderLeft: "1px solid var(--line)" }}>失能</button>
+      <div className="seg status-mode" aria-label="模式切换">
+        <button className={tab === "find" ? "on" : ""} type="button" onClick={() => set({ tab: "find" })}>找机位</button>
+        <button className={tab === "compose" ? "on" : ""} type="button"
+          onClick={() => set({ tab: "compose", screenHeld: null, source: null })}>编排</button>
       </div>
-      <button className="btn" type="button" onClick={() => set({ overlay: "settings" })}>设置</button>
+      <div className="status-actions">
+        {g.stop && <button className="btn warn" type="button" onClick={() => run("pause")}>{g.stop}</button>}
+        <div className="col" style={{ alignItems: "flex-end", gap: 2 }}>
+          <button className="btn" type="button" disabled={!(hand ? g.handOff : g.handOn)}
+            onClick={() => run(hand ? "gravity_comp_off" : "gravity_comp_on")}>
+            手推<span className={`sw ${hand ? "on" : ""}`} />
+          </button>
+          {g.handNeedsCalib && <span style={{ fontSize: "var(--fs-xs)", color: "var(--warn)" }}>当前相机未做负载校准</span>}
+        </div>
+        <div style={{ display: "flex", border: "1px solid var(--line)", borderRadius: "var(--r)", overflow: "hidden" }}>
+          <button type="button" disabled={!g.enable} onClick={() => run("enable")}
+            style={{ ...pairBtn(g.enable), ...(g.enable ? { background: "var(--text)", color: "var(--bg)" } : {}) }}>使能</button>
+          <button type="button" disabled={!g.disable} title={g.disable ? "" : g.disableHint} onClick={() => set({ overlay: "disable" })}
+            style={{ ...pairBtn(g.disable), borderLeft: "1px solid var(--line)" }}>失能</button>
+        </div>
+        <button className="btn" type="button" onClick={() => set({ overlay: "settings" })}>设置</button>
+      </div>
     </header>
   );
 }

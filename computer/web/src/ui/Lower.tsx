@@ -1,10 +1,10 @@
-// Lower half: tab row with the execution controls, then "找机位" or "编排" (stage 6).
+// Lower half: project execution controls, then "找机位" or "编排".
 
 import { useState } from "react";
 import { TeleopArea } from "./Teleop";
 import { useGates } from "./useGates";
 import { Inspector } from "./compose/Inspector";
-import { ComposeArea, useAutosave } from "./compose/ComposeArea";
+import { ComposeArea, ProjectBar, useAutosave } from "./compose/ComposeArea";
 import { totalTime, useCompose, validPlan } from "../logic/compose";
 import { run } from "../logic/link";
 import { deleteKeypose, renameKeypose } from "../logic/local";
@@ -16,7 +16,7 @@ function nodeName(id: string) {
 
 // Execution of the project open on the "编排" tab: its plan is uploaded to the Pi and run there.
 // Uploading needs the project's camera to be the one mounted (user doc, 执行控制).
-function ExecBar() {
+function ExecBar({ compact = false }: { compact?: boolean }) {
   const g = useGates();
   const t = useStore((s) => s.status?.traj_time ?? null);
   const piTraj = useStore((s) => s.status?.traj_id ?? null);
@@ -45,7 +45,7 @@ function ExecBar() {
     if (r.ok && r.message) showToast(r.message, false);
   };
 
-  let info = "编排页里打开一个工程";
+  let info = ""; // only a problem, or "已下发"; the buttons show the rest
   let infoColor = "var(--text-dim)";
   if (project && planning) info = "编排中…";
   else if (project && plan && !plan.ok) {
@@ -54,8 +54,7 @@ function ExecBar() {
   } else if (project && mismatch) {
     info = `工程用的相机是 ${project.camera.name}，当前挂载的是 ${mounted}`;
     infoColor = "var(--warn)";
-  } else if (project && traj && total !== null) info = `${project.name} · 共 ${total.toFixed(1)} s${uploaded ? " · 已下发" : ""}`;
-  else if (project) info = project.name;
+  } else if (project && traj && uploaded) info = "已下发";
 
   let where = "";
   if (traj && t !== null && uploaded) {
@@ -65,11 +64,13 @@ function ExecBar() {
   }
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "6px 0" }}>
-      <span style={{ maxWidth: 300, fontSize: "var(--fs-sm)", color: infoColor, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-        title={info}>{info}</span>
-      <button className="btn" type="button" disabled={!g.upload || !traj || mismatch} onClick={upload}>下发轨迹</button>
-      <button className="btn primary" type="button" disabled={!g.start || !uploaded} onClick={start}>开始</button>
+    <div className="execution-bar">
+      {!compact && <>
+        <span style={{ maxWidth: 160, fontSize: "var(--fs-sm)", color: infoColor, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          title={info}>{info}</span>
+        <button className="btn" type="button" disabled={!g.upload || !traj || mismatch} onClick={upload}>下发轨迹</button>
+        <button className="btn primary" type="button" disabled={!g.start || !uploaded} onClick={start}>开始</button>
+      </>}
       <button type="button" disabled={!g.pause} onClick={() => run("pause")} style={{
         width: 120, height: 40, borderRadius: 7, border: 0, fontSize: "var(--fs-lg)", fontWeight: 700, letterSpacing: ".12em",
         background: g.pause ? "var(--warn)" : "var(--hover)", color: g.pause ? "var(--warn-ink)" : "var(--text-off)",
@@ -77,7 +78,7 @@ function ExecBar() {
       }}>暂停</button>
       <button className="btn" type="button" disabled={!g.resume} onClick={() => run("resume")}>继续</button>
       <button className="btn outline-danger" type="button" disabled={!g.abort} onClick={() => run("abort")}>中止</button>
-      <span className="mono" style={{ minWidth: 150, fontSize: "var(--fs-sm)", color: "var(--text-dim)" }}>
+      <span className="mono" style={{ minWidth: 30, fontSize: "var(--fs-sm)", color: "var(--text-dim)" }}>
         {t === null ? "—" : `${t.toFixed(1)}${total !== null && uploaded ? ` / ${total.toFixed(1)}` : ""} s ${where}`}
       </span>
     </div>
@@ -143,17 +144,13 @@ function KeyPoses({ heading = true }: { heading?: boolean }) {
 export function Lower() {
   useAutosave();
   const tab = useStore((s) => s.tab);
-  const set = useStore((s) => s.set);
+  const state = useStore((s) => s.status?.state);
+  const executing = state === "RUNNING" || state === "PAUSED";
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <div style={{ minHeight: 48, flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4, borderBottom: "1px solid var(--line)", margin: "12px 12px 0" }}>
-        <button className={`tab ${tab === "find" ? "on" : ""}`} type="button" onClick={() => set({ tab: "find" })}>找机位</button>
-        <button className={`tab ${tab === "compose" ? "on" : ""}`} type="button" onClick={() => set({ tab: "compose", screenHeld: null, source: null })}>
-          编排
-        </button>
-        <span className="grow" />
-        <ExecBar />
-      </div>
+      {tab === "compose" ? <ProjectBar execution={<ExecBar />} /> : executing && (
+        <div className="find-execution"><ExecBar compact /></div>
+      )}
       <div style={{ flex: 1, minHeight: 0, overflow: tab === "find" ? "auto" : "hidden", display: "flex", flexWrap: tab === "find" ? "wrap" : "nowrap", gap: 12, padding: 12 }}>
         {tab === "find" ? <TeleopArea /> : <ComposeArea />}
         <Inspector keyposes={<KeyPoses heading={tab === "find"} />} />
