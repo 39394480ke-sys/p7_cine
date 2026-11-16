@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { TeleopArea } from "./Teleop";
 import { useGates } from "./useGates";
+import { Inspector } from "./compose/Inspector";
 import { ComposeArea, useAutosave } from "./compose/ComposeArea";
 import { totalTime, useCompose, validPlan } from "../logic/compose";
 import { run } from "../logic/link";
@@ -83,7 +84,7 @@ function ExecBar() {
   );
 }
 
-function KeyPoses() {
+function KeyPoses({ heading = true }: { heading?: boolean }) {
   const g = useGates();
   const poses = useStore((s) => s.keyposes);
   const set = useStore((s) => s.set);
@@ -103,8 +104,8 @@ function KeyPoses() {
     if (await deleteKeypose(selected.id)) useCompose.setState({ ghostQ: null, ghostKey: null });
   };
   return (
-    <div className="card" style={{ flex: "1 1 220px", maxWidth: 260, display: "flex", flexDirection: "column", gap: 10, padding: 12, minHeight: 0 }}>
-      <b>关键姿态</b>
+    <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 10, minHeight: 0 }}>
+      {heading && <b>关键姿态</b>}
       <button className="btn primary" type="button" style={{ height: 36 }} disabled={!g.saveKeypose} title={g.saveKeypose ? undefined : "保持或手推时可存"} onClick={() => set({ overlay: "save" })}>
         存为关键姿态
       </button>
@@ -155,7 +156,7 @@ export function Lower() {
       </div>
       <div style={{ flex: 1, minHeight: 0, overflow: tab === "find" ? "auto" : "hidden", display: "flex", flexWrap: tab === "find" ? "wrap" : "nowrap", gap: 12, padding: 12 }}>
         {tab === "find" ? <TeleopArea /> : <ComposeArea />}
-        <KeyPoses />
+        <Inspector keyposes={<KeyPoses heading={tab === "find"} />} />
       </div>
     </div>
   );

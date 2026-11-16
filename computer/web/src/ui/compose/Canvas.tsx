@@ -152,6 +152,7 @@ export function Canvas() {
   const multi = useCompose((s) => s.multi);
   const plan = useCompose((s) => s.plan);
   const keyposes = useStore((s) => s.keyposes);
+  const online = useStore((s) => s.conn === "online");
   const armReady = useStore((s) => s.conn === "online" && !!s.status);
   const { screenToFlowPosition, fitView } = useReactFlow();
   const wrap = useRef<HTMLDivElement>(null);
@@ -273,7 +274,7 @@ export function Canvas() {
     transient((d) => { d.nodes = [...(d.nodes ?? []), ...made]; });
   };
   const onNodeDragStop = () => {
-    if (copies.current.size) select([...copies.current.values()].map((id) => ({ kind: "node", id })));
+    if (copies.current.size) select([]);
     copies.current.clear();
     commit();
   };
@@ -313,7 +314,7 @@ export function Canvas() {
     if (!on) {
       const at = dropPoint(menu!);
       return [
-        { label: "用当前姿态加节点", disabled: !armReady, title: needArm, onClick: () => addNodeFromArm(at) },
+        { label: "添加当前姿态", disabled: !armReady, title: needArm, onClick: () => addNodeFromArm(at) },
         { label: "粘贴", disabled: !hasClipboard(), onClick: () => pasteNodes(at) },
         null,
         { label: "整理", onClick: () => { arrange(); requestAnimationFrame(() => void fitView(FIT)); } },
@@ -394,16 +395,18 @@ export function Canvas() {
         style={{ background: "transparent" }}
       >
         <Background color="#2c3238" gap={GRID} />
-        <Panel position="bottom-left"><Legend /></Panel>
-        <Panel position="top-left">
+        <Panel position="bottom-left" style={{ pointerEvents: "none" }}><Legend /></Panel>
+        <Panel position="top-left" className="row">
           <button className="btn sm" type="button" title="按链的顺序排成一行"
             onClick={() => { arrange(); requestAnimationFrame(() => void fitView(FIT)); }}>整理</button>
+          <button className="btn primary sm" type="button" disabled={!armReady} title={online ? "" : "要连着树莓派"}
+            onClick={() => addNodeFromArm()}>添加当前姿态</button>
         </Panel>
       </ReactFlow>
       {menu && <Menu x={menu.x} y={menu.y} label="画布菜单" items={menuItems()} onClose={closeMenu} />}
       {(project.nodes ?? []).length === 0 && (
         <div className="dim" style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
-          从右侧关键姿态拖进来，或在右边点"用当前姿态加节点"
+          从右侧关键姿态拖进来，或在左上角点"添加当前姿态"
         </div>
       )}
     </div>

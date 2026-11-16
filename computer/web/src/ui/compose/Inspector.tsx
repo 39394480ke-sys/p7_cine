@@ -1,10 +1,9 @@
-// Panel beside the canvas: the selected node or edge, adding a node at the arm's current pose,
-// and the project's target points (user doc, 编排页).
+// Shared right sidebar: key poses, target points, or the canvas selection.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Edge, Node } from "../../contracts";
 import {
-  addNode, addNodeFromArm, addTarget, copyOf, isEnd, nextSlot, removeSelected, removeTarget, selected, setEdgeType, updateEdge, updateNode,
+  addNode, addTarget, copyOf, isEnd, nextSlot, removeSelected, removeTarget, select, selected, setEdgeType, updateEdge, updateNode,
   updateNodeFromArm, updateTarget, useCompose,
 } from "../../logic/compose";
 import { useStore } from "../../logic/store";
@@ -38,8 +37,8 @@ function NodePanel({ n }: { n: Node }) {
       <b>节点</b>
       <Field label="节点名字" value={n.name} onCommit={(v) => v.trim() && updateNode(n.id, { name: v.trim() })} />
       <label className="row" style={{ justifyContent: "space-between" }}>
-        <span>停留{end && <span className="dim">（首末节点总是停）</span>}</span>
-        <input type="checkbox" checked={stop} disabled={end} onChange={(e) => updateNode(n.id, { stop: e.target.checked })} />
+        <span>停留</span>
+        <input type="checkbox" checked={stop} disabled={end} title={end ? "首末节点总是停" : undefined} onChange={(e) => updateNode(n.id, { stop: e.target.checked })} />
       </label>
       {stop && (
         <label className="row" style={{ justifyContent: "space-between" }}>
@@ -68,19 +67,22 @@ function NodePanel({ n }: { n: Node }) {
   );
 }
 
-function EdgePanel({ e }: { e: Edge }) {
+function EdgePanel({ e, onTargets }: { e: Edge; onTargets: () => void }) {
   const project = useCompose((s) => s.project)!;
   const name = (id: string) => project.nodes?.find((n) => n.id === id)?.name ?? id;
   const targets = project.targets ?? [];
+  const noTarget = !e.target_id && !targets.length;
   return (
     <div className="col" style={{ gap: 10 }}>
       <b>连线</b>
       <span className="dim">{name(e.from)} → {name(e.to)}</span>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
         {(Object.keys(TYPE_NAME) as Edge["type"][]).map((t) => (
-          <button key={t} type="button" className={`btn sm ${e.type === t ? "on" : ""}`} onClick={() => setEdgeType(e.id, t)}>{TYPE_NAME[t]}</button>
+          <button key={t} type="button" className={`btn sm ${e.type === t ? "on" : ""}`} disabled={t === "orbit" && noTarget}
+            onClick={() => setEdgeType(e.id, t)}>{TYPE_NAME[t]}</button>
         ))}
       </div>
+      {noTarget && <button className="btn sm" type="button" onClick={onTargets}>去加目标点</button>}
       {e.type === "orbit" && (
         <label className="row" style={{ justifyContent: "space-between" }}>
           <span>绕哪个目标</span>
@@ -112,8 +114,6 @@ function Targets() {
   const manual = xyz.map((v) => parseFloat(v));
   return (
     <div className="col" style={{ gap: 8 }}>
-      <b>目标点</b>
-      {targets.length === 0 && <span className="dim" style={{ fontSize: "var(--fs-sm)" }}>围绕目标的连线要先有目标点</span>}
       {targets.map((t) => (
         <div key={t.id} className="col" style={{ gap: 4, padding: 8, borderRadius: "var(--r-sm)", background: "#202428" }}>
           <div className="row">
@@ -130,39 +130,58 @@ function Targets() {
         onClick={() => lockTarget && addTarget(nextName, [...lockTarget] as [number, number, number])}>存入目标锁定的目标点</button>
       <div className="row" style={{ gap: 4 }}>
         {["X", "Y", "Z"].map((l, i) => (
-          <input key={l} className="num" aria-label={`目标 ${l}`} style={{ width: 0, flex: 1 }} value={xyz[i]}
-            onChange={(e) => setXyz(xyz.map((v, j) => (j === i ? e.target.value : v)))} />
+          <label key={l} style={{ position: "relative", minWidth: 0, flex: 1 }}>
+            <span className="dim" style={{ position: "absolute", left: 6, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}>{l}</span>
+            <input className="num" aria-label={`目标 ${l}`} style={{ width: "100%", paddingLeft: 20 }} value={xyz[i]}
+              onChange={(e) => setXyz(xyz.map((v, j) => (j === i ? e.target.value : v)))} />
+          </label>
         ))}
-        <button className="btn sm" type="button" disabled={manual.some((v) => !Number.isFinite(v))}
-          onClick={() => addTarget(nextName, manual as [number, number, number])}>添加</button>
+        <span className="dim">m</span>
       </div>
-      <span className="lbl">手输基座坐标，单位 m</span>
+      <button className="btn sm" type="button" disabled={manual.some((v) => !Number.isFinite(v))}
+        onClick={() => addTarget(nextName, manual as [number, number, number])}>添加</button>
     </div>
   );
 }
 
-export function Inspector() {
+export function Inspector({ keyposes }: { keyposes: ReactNode }) {
   const project = useCompose((s) => s.project);
   const selection = useCompose((s) => s.selection);
   const count = useCompose((s) => selected(s).length);
-  const status = useStore((s) => s.status);
-  const online = useStore((s) => s.conn === "online");
-  if (!project) return null;
-  const node = selection?.kind === "node" ? project.nodes?.find((n) => n.id === selection.id) : undefined;
-  const edge = selection?.kind === "edge" ? project.edges?.find((e) => e.id === selection.id) : undefined;
+  const tab = useStore((s) => s.tab);
+  const [list, setList] = useState<"keyposes" | "targets">("keyposes");
+  const node = selection?.kind === "node" ? project?.nodes?.find((n) => n.id === selection.id) : undefined;
+  const edge = selection?.kind === "edge" ? project?.edges?.find((e) => e.id === selection.id) : undefined;
+  const properties = tab === "compose" && (count > 1 || !!node || !!edge);
+  const showTargets = () => {
+    setList("targets");
+    select([]);
+  };
   return (
-    <div style={{ width: 250, flex: "none", overflow: "auto", padding: 12, borderLeft: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 18 }}>
-      <button className="btn primary sm" type="button" disabled={!online || !status} title={online ? "" : "要连着树莓派"} onClick={() => addNodeFromArm()}>
-        用当前姿态加节点
-      </button>
-      {count > 1 && <div className="col" style={{ gap: 10 }}>
-        <b>选中了 {count} 个</b>
-        <button className="btn sm outline-danger" type="button" onClick={removeSelected}>删除选中的</button>
-      </div>}
-      {node && <NodePanel n={node} />}
-      {edge && <EdgePanel e={edge} />}
-      {!node && !edge && count <= 1 && <span className="dim" style={{ fontSize: "var(--fs-sm)", lineHeight: 1.6 }}>点选画布上的节点或连线来修改。Delete 删除选中的，⌘Z 撤销。</span>}
-      <Targets />
-    </div>
+    <aside className="card" aria-label="右侧栏" style={{ flex: "1 1 220px", maxWidth: 260, minWidth: 0, minHeight: 0, padding: 12, display: "flex", flexDirection: "column", gap: 10, overflow: "auto", position: "relative" }}>
+      {tab === "find" ? keyposes : properties ? (
+        <>
+          <button className="btn sm ghost" type="button" aria-label="关闭" title="关闭" style={{ position: "absolute", top: 6, right: 6, width: 28, padding: 0 }} onClick={() => select([])}>
+            <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path d="m4 4 8 8M12 4l-8 8" />
+            </svg>
+          </button>
+          {count > 1 ? (
+            <div className="col" style={{ gap: 10 }}>
+              <b>选中了 {count} 个</b>
+              <button className="btn sm outline-danger" type="button" onClick={removeSelected}>删除选中的</button>
+            </div>
+          ) : node ? <NodePanel n={node} /> : edge ? <EdgePanel e={edge} onTargets={showTargets} /> : null}
+        </>
+      ) : (
+        <>
+          <div className="seg" role="tablist" aria-label="右侧栏内容">
+            <button type="button" role="tab" aria-selected={list === "keyposes"} className={list === "keyposes" ? "on" : ""} onClick={() => setList("keyposes")}>关键姿态</button>
+            <button type="button" role="tab" aria-selected={list === "targets"} className={list === "targets" ? "on" : ""} onClick={() => setList("targets")}>目标点</button>
+          </div>
+          {list === "keyposes" ? keyposes : project && <Targets />}
+        </>
+      )}
+    </aside>
   );
 }

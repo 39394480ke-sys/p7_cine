@@ -223,7 +223,7 @@ export function addEdge(from: string, to: string): void {
 export function addNode(n: Omit<Node, "id">): string {
   const id = uid();
   edit((d) => { d.nodes = [...(d.nodes ?? []), { ...n, id }]; });
-  put({ selection: { kind: "node", id } });
+  select([]);
   return id;
 }
 
@@ -234,7 +234,7 @@ export function select(list: Sel[]): void {
   put({ selection: list.length === 1 ? list[0] : null, multi: list.length > 1 ? list : [], rangeEnd: null });
 }
 
-/** Everything selected. A single selection set elsewhere (timeline, a new node) wins over an older multi-selection. */
+/** Everything selected. A single selection set elsewhere (timeline) wins over an older multi-selection. */
 export function selected(s: Pick<Compose, "selection" | "multi"> = get()): Sel[] {
   return s.selection ? [s.selection] : s.multi;
 }
@@ -269,14 +269,14 @@ export function copyNodes(ids?: string[]): number {
   return nodes.length;
 }
 
-/** Paste the copied nodes with their top-left corner at `at`, keeping their layout, and select them. One undo step. */
+/** Paste the copied nodes with their top-left corner at `at`, keeping their layout without opening properties. One undo step. */
 export function pasteNodes(at: [number, number]): void {
   if (!get().project || !clipboard.length) return;
   const x0 = Math.min(...clipboard.map((n) => n.canvas_xy?.[0] ?? 0));
   const y0 = Math.min(...clipboard.map((n) => n.canvas_xy?.[1] ?? 0));
   const copies = clipboard.map((n) => copyOf(n, snapXY(at[0] + (n.canvas_xy?.[0] ?? 0) - x0, at[1] + (n.canvas_xy?.[1] ?? 0) - y0)));
   edit((d) => { d.nodes = [...(d.nodes ?? []), ...copies]; });
-  select(copies.map((n) => ({ kind: "node", id: n.id })));
+  select([]);
 }
 
 /** A node at the arm's current pose. Needs a live status (the caller disables itself without one). */

@@ -10,7 +10,6 @@ import {
 import { syncProjects } from "../../logic/local";
 import { useStore } from "../../logic/store";
 import { Canvas, typing } from "./Canvas";
-import { Inspector } from "./Inspector";
 import { Timeline } from "./Timeline";
 
 const AUTOSAVE = 30_000; // ms, to the Mac cache only (user doc, 保存和同步)
@@ -139,7 +138,6 @@ export function ComposeArea() {
         <ReactFlowProvider>
           <Canvas />
         </ReactFlowProvider>
-        <Inspector />
       </div>
       <Timeline />
     </div>
