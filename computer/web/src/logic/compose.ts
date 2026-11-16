@@ -18,7 +18,8 @@ const PLAN_DELAY = 150; // ms after the last change
 const HISTORY = 200; // undo steps kept
 export const DEFAULT_DURATION = 3.0; // s, for a new edge
 
-export type Selection = { kind: "node" | "edge"; id: string } | null;
+export type Sel = { kind: "node" | "edge"; id: string };
+export type Selection = Sel | null;
 
 interface Compose {
   project: Project | null;
@@ -26,7 +27,8 @@ interface Compose {
   past: Project[];
   future: Project[];
   dragStart: Project | null; // snapshot before a transient drag
-  selection: Selection;
+  selection: Selection; // the one selected thing; null when nothing or several are selected
+  multi: Sel[]; // canvas: several things selected at once (then `selection` is null), else empty
   rangeEnd: string | null; // timeline: shift-click extends the selected edge to a range ending here
   playhead: number | null; // s on the trajectory; drives the ghost arm
   playing: -1 | 0 | 1; // ghost playback: backwards, paused, forwards (real time)
@@ -39,7 +41,7 @@ interface Compose {
 }
 
 export const useCompose = create<Compose>(() => ({
-  project: null, savedJson: null, past: [], future: [], dragStart: null, selection: null, rangeEnd: null,
+  project: null, savedJson: null, past: [], future: [], dragStart: null, selection: null, multi: [], rangeEnd: null,
   playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null, planning: false, rev: 0, planRev: -1,
 }));
 
@@ -52,7 +54,7 @@ const clone = (p: Project): Project => structuredClone(p);
 
 export function openProject(p: Project | null): void {
   put({ project: p ? clone(p) : null, savedJson: p ? JSON.stringify(p) : null, past: [], future: [], dragStart: null,
-    selection: null, rangeEnd: null, playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null,
+    selection: null, multi: [], rangeEnd: null, playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null,
     rev: get().rev + 1, planRev: -1 });
   schedulePlan();
 }
@@ -225,18 +227,85 @@ export function addNode(n: Omit<Node, "id">): string {
   return id;
 }
 
+// ── selection, copy and paste ──────────────────────────────────────────
+
+/** Select these things on the canvas (none, one or several). */
+export function select(list: Sel[]): void {
+  put({ selection: list.length === 1 ? list[0] : null, multi: list.length > 1 ? list : [], rangeEnd: null });
+}
+
+/** Everything selected. A single selection set elsewhere (timeline, a new node) wins over an older multi-selection. */
+export function selected(s: Pick<Compose, "selection" | "multi"> = get()): Sel[] {
+  return s.selection ? [s.selection] : s.multi;
+}
+
+/** Delete everything selected, with the edges of deleted nodes. One undo step. */
 export function removeSelected(): void {
-  const sel = get().selection;
-  if (!sel) return;
+  const sel = selected();
+  if (!sel.length) return;
+  const nodes = new Set(sel.filter((x) => x.kind === "node").map((x) => x.id));
+  const edges = new Set(sel.filter((x) => x.kind === "edge").map((x) => x.id));
   edit((d) => {
-    if (sel.kind === "node") {
-      d.nodes = (d.nodes ?? []).filter((n) => n.id !== sel.id);
-      d.edges = (d.edges ?? []).filter((e) => e.from !== sel.id && e.to !== sel.id);
-    } else {
-      d.edges = (d.edges ?? []).filter((e) => e.id !== sel.id);
-    }
+    d.nodes = (d.nodes ?? []).filter((n) => !nodes.has(n.id));
+    d.edges = (d.edges ?? []).filter((e) => !edges.has(e.id) && !nodes.has(e.from) && !nodes.has(e.to));
   });
-  put({ selection: null });
+  select([]);
+}
+
+// Copied nodes live here, not in the system clipboard: they survive opening another project, not a reload.
+let clipboard: Node[] = [];
+export const hasClipboard = () => clipboard.length > 0;
+
+/** A copy of a node: new id, "副本" after the name, no edges (user doc: 副本不带连线). */
+export function copyOf(n: Node, xy: [number, number]): Node {
+  return { ...structuredClone(n), id: uid(), name: `${n.name} 副本`, canvas_xy: xy };
+}
+
+/** Copy these nodes, or the selected ones. Returns how many were copied. */
+export function copyNodes(ids?: string[]): number {
+  const want = new Set(ids ?? selected().filter((x) => x.kind === "node").map((x) => x.id));
+  const nodes = (get().project?.nodes ?? []).filter((n) => want.has(n.id));
+  if (nodes.length) clipboard = structuredClone(nodes);
+  return nodes.length;
+}
+
+/** Paste the copied nodes with their top-left corner at `at`, keeping their layout, and select them. One undo step. */
+export function pasteNodes(at: [number, number]): void {
+  if (!get().project || !clipboard.length) return;
+  const x0 = Math.min(...clipboard.map((n) => n.canvas_xy?.[0] ?? 0));
+  const y0 = Math.min(...clipboard.map((n) => n.canvas_xy?.[1] ?? 0));
+  const copies = clipboard.map((n) => copyOf(n, snapXY(at[0] + (n.canvas_xy?.[0] ?? 0) - x0, at[1] + (n.canvas_xy?.[1] ?? 0) - y0)));
+  edit((d) => { d.nodes = [...(d.nodes ?? []), ...copies]; });
+  select(copies.map((n) => ({ kind: "node", id: n.id })));
+}
+
+/** A node at the arm's current pose. Needs a live status (the caller disables itself without one). */
+export function addNodeFromArm(xy?: [number, number]): void {
+  const p = get().project;
+  const st = useStore.getState().status;
+  if (!p || !st) return;
+  addNode({ name: `节点 ${(p.nodes ?? []).length + 1}`, q: [...st.q] as Node["q"], pose: structuredClone(st.camera_pose),
+    reproduce: "joint", stop: false, dwell: 0, canvas_xy: xy ?? nextSlot(p) });
+}
+
+/** "用当前姿态更新": the node takes the arm's current joint angles and camera pose. */
+export function updateNodeFromArm(id: string): void {
+  const st = useStore.getState().status;
+  if (st) updateNode(id, { q: [...st.q] as Node["q"], pose: structuredClone(st.camera_pose) });
+}
+
+/** Change an edge's route type. Orbit needs a target point: says so and returns false when there is none. */
+export function setEdgeType(id: string, type: Edge["type"]): boolean {
+  const p = get().project;
+  const e = p?.edges?.find((x) => x.id === id);
+  if (!p || !e) return false;
+  const targets = p.targets ?? [];
+  if (type === "orbit" && !e.target_id && !targets.length) {
+    useStore.getState().showToast("先在下面加一个目标点");
+    return false;
+  }
+  updateEdge(id, { type, target_id: type === "orbit" ? e.target_id ?? targets[0].id : null });
+  return true;
 }
 
 export function updateNode(id: string, patch: Partial<Node>): void {

@@ -4,7 +4,8 @@
 import { useEffect, useState } from "react";
 import type { Edge, Node } from "../../contracts";
 import {
-  addNode, addTarget, isEnd, nextSlot, removeSelected, removeTarget, updateEdge, updateNode, updateTarget, useCompose,
+  addNode, addNodeFromArm, addTarget, copyOf, isEnd, nextSlot, removeSelected, removeTarget, selected, setEdgeType, updateEdge, updateNode,
+  updateNodeFromArm, updateTarget, useCompose,
 } from "../../logic/compose";
 import { useStore } from "../../logic/store";
 import { TYPE_NAME } from "./Canvas";
@@ -31,8 +32,7 @@ function NodePanel({ n }: { n: Node }) {
   const online = useStore((s) => s.conn === "online");
   const end = isEnd(project, n.id);
   const stop = !!n.stop || end;
-  const fromArm = () => status && updateNode(n.id, { q: [...status.q] as Node["q"], pose: structuredClone(status.camera_pose) });
-  const copy = () => addNode({ ...structuredClone(n), name: `${n.name} 副本`, canvas_xy: nextSlot(project) });
+  const copy = () => { const { id: _, ...rest } = copyOf(n, nextSlot(project)); addNode(rest); };
   return (
     <div className="col" style={{ gap: 10 }}>
       <b>节点</b>
@@ -59,7 +59,7 @@ function NodePanel({ n }: { n: Node }) {
       <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", lineHeight: 1.5 }}>
         光心 {n.pose.pos.map((v) => (v * 1000).toFixed(0)).join(", ")} mm
       </span>
-      <button className="btn sm" type="button" disabled={!online || !status} title={online ? "" : "要连着树莓派"} onClick={fromArm}>用当前姿态更新</button>
+      <button className="btn sm" type="button" disabled={!online || !status} title={online ? "" : "要连着树莓派"} onClick={() => updateNodeFromArm(n.id)}>用当前姿态更新</button>
       <div className="row">
         <button className="btn sm" type="button" style={{ flex: 1 }} onClick={copy}>复制节点</button>
         <button className="btn sm outline-danger" type="button" style={{ flex: 1 }} onClick={removeSelected}>删除</button>
@@ -72,17 +72,13 @@ function EdgePanel({ e }: { e: Edge }) {
   const project = useCompose((s) => s.project)!;
   const name = (id: string) => project.nodes?.find((n) => n.id === id)?.name ?? id;
   const targets = project.targets ?? [];
-  const setType = (type: Edge["type"]) => {
-    if (type === "orbit" && !e.target_id && !targets.length) return useStore.getState().showToast("先在下面加一个目标点");
-    updateEdge(e.id, { type, target_id: type === "orbit" ? e.target_id ?? targets[0].id : null });
-  };
   return (
     <div className="col" style={{ gap: 10 }}>
       <b>连线</b>
       <span className="dim">{name(e.from)} → {name(e.to)}</span>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
         {(Object.keys(TYPE_NAME) as Edge["type"][]).map((t) => (
-          <button key={t} type="button" className={`btn sm ${e.type === t ? "on" : ""}`} onClick={() => setType(t)}>{TYPE_NAME[t]}</button>
+          <button key={t} type="button" className={`btn sm ${e.type === t ? "on" : ""}`} onClick={() => setEdgeType(e.id, t)}>{TYPE_NAME[t]}</button>
         ))}
       </div>
       {e.type === "orbit" && (
@@ -148,25 +144,24 @@ function Targets() {
 export function Inspector() {
   const project = useCompose((s) => s.project);
   const selection = useCompose((s) => s.selection);
+  const count = useCompose((s) => selected(s).length);
   const status = useStore((s) => s.status);
   const online = useStore((s) => s.conn === "online");
   if (!project) return null;
   const node = selection?.kind === "node" ? project.nodes?.find((n) => n.id === selection.id) : undefined;
   const edge = selection?.kind === "edge" ? project.edges?.find((e) => e.id === selection.id) : undefined;
-  const addHere = () => {
-    if (!status) return;
-    const n = (project.nodes ?? []).length;
-    addNode({ name: `节点 ${n + 1}`, q: [...status.q] as Node["q"], pose: structuredClone(status.camera_pose), reproduce: "joint",
-      stop: false, dwell: 0, canvas_xy: nextSlot(project) });
-  };
   return (
     <div style={{ width: 250, flex: "none", overflow: "auto", padding: 12, borderLeft: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 18 }}>
-      <button className="btn primary sm" type="button" disabled={!online || !status} title={online ? "" : "要连着树莓派"} onClick={addHere}>
+      <button className="btn primary sm" type="button" disabled={!online || !status} title={online ? "" : "要连着树莓派"} onClick={() => addNodeFromArm()}>
         用当前姿态加节点
       </button>
+      {count > 1 && <div className="col" style={{ gap: 10 }}>
+        <b>选中了 {count} 个</b>
+        <button className="btn sm outline-danger" type="button" onClick={removeSelected}>删除选中的</button>
+      </div>}
       {node && <NodePanel n={node} />}
       {edge && <EdgePanel e={edge} />}
-      {!node && !edge && <span className="dim" style={{ fontSize: "var(--fs-sm)", lineHeight: 1.6 }}>点选画布上的节点或连线来修改。Delete 删除选中的，⌘Z 撤销。</span>}
+      {!node && !edge && count <= 1 && <span className="dim" style={{ fontSize: "var(--fs-sm)", lineHeight: 1.6 }}>点选画布上的节点或连线来修改。Delete 删除选中的，⌘Z 撤销。</span>}
       <Targets />
     </div>
   );

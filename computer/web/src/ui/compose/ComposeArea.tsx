@@ -9,16 +9,11 @@ import {
 } from "../../logic/compose";
 import { syncProjects } from "../../logic/local";
 import { useStore } from "../../logic/store";
-import { Canvas } from "./Canvas";
+import { Canvas, typing } from "./Canvas";
 import { Inspector } from "./Inspector";
 import { Timeline } from "./Timeline";
 
 const AUTOSAVE = 30_000; // ms, to the Mac cache only (user doc, 保存和同步)
-
-function typing(): boolean {
-  const el = document.activeElement as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
-}
 
 /** ⌘Z / Ctrl+Z undo, with Shift redo; Delete or Backspace removes the selection. Only on this tab. */
 function useComposeKeys() {

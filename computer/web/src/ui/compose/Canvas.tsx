@@ -2,19 +2,26 @@
 // - drag a node: its canvas_xy changes live, and the whole drag is one undo step;
 // - drag from a node's right handle to another node: a new edge, only if the canvas stays one chain;
 // - drop a key pose from the right-hand column: a new node at that spot;
-// - click selects a node or an edge (Inspector shows it); deleting is the keyboard's job (useComposeKeys).
+// - click selects a node or an edge (Inspector shows it); Shift+click adds to the selection, Shift+drag on the
+//   background draws a selection box; deleting is the keyboard's job (useComposeKeys in ComposeArea);
+// - Option/Alt+drag leaves the node where it is and drags a copy; ⌘C / ⌘V copy and paste nodes;
+// - right click (long press on a touch screen) opens a menu for the node, the edge or the background;
+// - F fits the canvas in view, Space plays or pauses the ghost arm. No key ever moves the real arm.
 
 import "@xyflow/react/dist/style.css";
 import {
   Background, BaseEdge, Handle, MarkerType, Panel, Position, ReactFlow, getSmoothStepPath, getStraightPath, useReactFlow,
   type Edge as RFEdge, type EdgeProps, type Node as RFNode, type NodeChange, type NodeProps,
 } from "@xyflow/react";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Edge } from "../../contracts";
 import {
-  GRID, addEdge, addNode, arrange, canConnect, chainOrder, commit, isEnd, snapXY, transient, useCompose,
+  GRID, type Sel, addEdge, addNode, addNodeFromArm, arrange, canConnect, chainOrder, commit, copyNodes, copyOf, hasClipboard, isEnd,
+  pasteNodes, pausePlayback, play, removeSelected, select, selected, setEdgeType, snapXY, transient, updateNode, updateNodeFromArm,
+  useCompose,
 } from "../../logic/compose";
 import { useStore } from "../../logic/store";
+import { Menu, type MenuItem } from "../Menu";
 import { NO_TONE, segTones } from "./segments";
 
 export const TYPE_NAME: Record<Edge["type"], string> = { joint: "关节运动", linear: "直线", spline: "平滑曲线", orbit: "围绕目标" };
@@ -32,6 +39,14 @@ const STROKE: Record<Edge["type"], { strokeWidth: number; strokeDasharray?: stri
 const DANGER = "#e0624f"; // --danger, spelled out because marker ids are built from the colour
 const SELECTED = "#e4e6e8"; // --text
 const NODE_W = 150; // px
+const LONG_PRESS = 500; // ms, a still finger on a touch screen opens the menu
+const FIT = { padding: 0.2, maxZoom: 1.2, duration: 200 };
+
+/** Typing in a field: shortcuts must leave the keys alone. */
+export function typing(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+}
 
 /** The line's path and where its label goes (above the line). Each shape stays readable even when
  *  the two nodes are level, which is how 整理 lays them out. */
@@ -134,9 +149,49 @@ const nodeTypes = { shot: ShotNode };
 export function Canvas() {
   const project = useCompose((s) => s.project);
   const selection = useCompose((s) => s.selection);
+  const multi = useCompose((s) => s.multi);
   const plan = useCompose((s) => s.plan);
   const keyposes = useStore((s) => s.keyposes);
+  const armReady = useStore((s) => s.conn === "online" && !!s.status);
   const { screenToFlowPosition, fitView } = useReactFlow();
+  const wrap = useRef<HTMLDivElement>(null);
+  const pointer = useRef<{ x: number; y: number } | null>(null); // mouse over the canvas, for paste
+  const boxing = useRef(false); // a selection box is being dragged
+  const copies = useRef(new Map<string, string>()); // Option-drag: dragged node id → id of its copy
+  const press = useRef<{ x: number; y: number; timer: number } | null>(null); // touch long press
+  const [menu, setMenu] = useState<{ x: number; y: number; on: Sel | null } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  /** Flow position for a paste or a new node: under the mouse, else the middle of what is visible. */
+  const dropPoint = (at?: { x: number; y: number }): [number, number] => {
+    const r = wrap.current!.getBoundingClientRect();
+    const f = screenToFlowPosition(at ?? pointer.current ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    return snapXY(f.x - NODE_W / 2, f.y - 30);
+  };
+  const dropRef = useRef(dropPoint);
+  dropRef.current = dropPoint;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const p = useCompose.getState().project;
+      if (!p || useStore.getState().tab !== "compose" || typing() || e.altKey) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "a") select((p.nodes ?? []).map((n) => ({ kind: "node", id: n.id })));
+      else if (mod && key === "c") { if (!copyNodes()) return; }
+      else if (mod && key === "v") { if (!hasClipboard()) return; pasteNodes(dropRef.current()); }
+      else if (!mod && !e.shiftKey && key === "f") void fitView(FIT);
+      else if (!mod && e.key === " ") {
+        // a focused button would also be "clicked" by the space bar
+        if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+        if (useCompose.getState().playing) pausePlayback();
+        else play(1);
+      } else return;
+      e.preventDefault();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [fitView]);
   const projectId = project?.id;
   const nodeCount = project?.nodes?.length ?? 0;
   const seen = useRef({ id: "", count: 0 });
@@ -145,7 +200,8 @@ export function Canvas() {
     const before = seen.current;
     seen.current = { id: projectId ?? "", count: nodeCount };
     if (!projectId || (before.id === projectId && nodeCount <= before.count)) return;
-    const id = requestAnimationFrame(() => void fitView({ padding: 0.2, maxZoom: 1.2, duration: 200 }));
+    if (copies.current.size) return; // a copy being dragged is under the pointer already; do not move the view mid-drag
+    const id = requestAnimationFrame(() => void fitView(FIT));
     return () => cancelAnimationFrame(id);
   }, [projectId, nodeCount, fitView]);
 
@@ -159,11 +215,12 @@ export function Canvas() {
       if (i.node_id && !nodeIssue.has(i.node_id)) nodeIssue.set(i.node_id, i.message);
       if (i.edge_id && !edgeIssue.has(i.edge_id)) edgeIssue.set(i.edge_id, i.message);
     }
+    const chosen = new Set(selected({ selection, multi }).map((x) => `${x.kind} ${x.id}`));
     const tones = segTones(project);
     const leaving = new Map((project.edges ?? []).map((e) => [e.from, tones.get(e.id)!.line]));
     const nodes: RFNode<ShotData>[] = (project.nodes ?? []).map((n) => ({
       id: n.id, type: "shot", position: { x: n.canvas_xy?.[0] ?? 0, y: n.canvas_xy?.[1] ?? 0 },
-      selected: selection?.kind === "node" && selection.id === n.id,
+      selected: chosen.has(`node ${n.id}`),
       data: {
         name: n.name, index: index.get(n.id) ?? null, stop: !!n.stop || isEnd(project, n.id), dwell: n.dwell ?? 0,
         reproduce: n.reproduce ?? "joint", tone: leaving.get(n.id) ?? NO_TONE, issue: nodeIssue.get(n.id) ?? null,
@@ -171,7 +228,7 @@ export function Canvas() {
     }));
     const edges: RFEdge<SegData>[] = (project.edges ?? []).map((e) => {
       const issue = edgeIssue.get(e.id) ?? null;
-      const sel = selection?.kind === "edge" && selection.id === e.id;
+      const sel = chosen.has(`edge ${e.id}`);
       const color = tones.get(e.id)!.line;
       return {
         id: e.id, source: e.from, target: e.to, selected: sel, type: "seg",
@@ -180,21 +237,125 @@ export function Canvas() {
       };
     });
     return { nodes, edges };
-  }, [project, selection, plan]);
+  }, [project, selection, multi, plan]);
 
   if (!project) {
     return <div className="dim" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>在上面选一个工程，或新建一个</div>;
   }
 
   const onNodesChange = (changes: NodeChange<RFNode<ShotData>>[]) => {
-    for (const c of changes) {
-      if (c.type !== "position") continue;
-      if (c.position) {
-        const { x, y } = c.position;
-        transient((d) => { d.nodes = (d.nodes ?? []).map((n) => (n.id === c.id ? { ...n, canvas_xy: [x, y] } : n)); });
+    // a selection box reports the nodes it covers as it grows and shrinks
+    if (boxing.current && changes.some((c) => c.type === "select")) {
+      const now = new Map(selected().map((x) => [`${x.kind} ${x.id}`, x]));
+      for (const c of changes) {
+        if (c.type !== "select") continue;
+        if (c.selected) now.set(`node ${c.id}`, { kind: "node", id: c.id });
+        else now.delete(`node ${c.id}`);
       }
-      if (c.dragging === false) commit();
+      select([...now.values()]);
     }
+    // every selected node moves in the same drag; with Option held the copies move instead
+    const moved = new Map<string, [number, number]>();
+    for (const c of changes) if (c.type === "position" && c.position) moved.set(copies.current.get(c.id) ?? c.id, [c.position.x, c.position.y]);
+    if (moved.size) transient((d) => { d.nodes = (d.nodes ?? []).map((n) => (moved.has(n.id) ? { ...n, canvas_xy: moved.get(n.id)! } : n)); });
+    if (changes.some((c) => c.type === "position" && c.dragging === false)) commit();
+  };
+
+  /** Option/Alt held when a drag starts: each dragged node stays put and a copy of it is dragged. One undo step. */
+  const onNodeDragStart = (ev: React.MouseEvent | React.TouchEvent | MouseEvent | TouchEvent, _: RFNode<ShotData>, dragged: RFNode<ShotData>[]) => {
+    copies.current.clear();
+    if (!ev.altKey) return;
+    const made = dragged.flatMap((r) => {
+      const n = project.nodes?.find((x) => x.id === r.id);
+      return n ? [copyOf(n, [n.canvas_xy?.[0] ?? 0, n.canvas_xy?.[1] ?? 0])] : [];
+    });
+    dragged.forEach((r, i) => made[i] && copies.current.set(r.id, made[i].id));
+    transient((d) => { d.nodes = [...(d.nodes ?? []), ...made]; });
+  };
+  const onNodeDragStop = () => {
+    if (copies.current.size) select([...copies.current.values()].map((id) => ({ kind: "node", id })));
+    copies.current.clear();
+    commit();
+  };
+
+  const pick = (ev: { shiftKey: boolean }, x: Sel) => {
+    if (!ev.shiftKey) return select([x]);
+    const cur = selected();
+    const has = cur.some((y) => y.kind === x.kind && y.id === x.id);
+    select(has ? cur.filter((y) => !(y.kind === x.kind && y.id === x.id)) : [...cur, x]);
+  };
+
+  /** Open the menu; what is under the pointer becomes the selection unless it is already part of it. */
+  const openMenu = (x: number, y: number, on: Sel | null) => {
+    if (on && !selected().some((s) => s.kind === on.kind && s.id === on.id)) select([on]);
+    setMenu({ x, y, on });
+  };
+  const onContext = (on: Sel | null) => (ev: MouseEvent | React.MouseEvent) => {
+    ev.preventDefault();
+    openMenu(ev.clientX, ev.clientY, on);
+  };
+
+  // touch: a finger held still for LONG_PRESS opens the same menu
+  const endPress = () => { if (press.current) clearTimeout(press.current.timer); press.current = null; };
+  const startPress = (ev: React.PointerEvent) => {
+    endPress();
+    if (ev.pointerType !== "touch") return;
+    const el = (ev.target as Element).closest(".react-flow__node, .react-flow__edge");
+    const id = el?.getAttribute("data-id");
+    const on: Sel | null = el && id ? { kind: el.classList.contains("react-flow__node") ? "node" : "edge", id } : null;
+    const { clientX: x, clientY: y } = ev;
+    press.current = { x, y, timer: window.setTimeout(() => { press.current = null; openMenu(x, y, on); }, LONG_PRESS) };
+  };
+
+  const menuItems = (): (MenuItem | null)[] => {
+    const on = menu?.on;
+    const needArm = armReady ? undefined : "要连着树莓派";
+    if (!on) {
+      const at = dropPoint(menu!);
+      return [
+        { label: "用当前姿态加节点", disabled: !armReady, title: needArm, onClick: () => addNodeFromArm(at) },
+        { label: "粘贴", disabled: !hasClipboard(), onClick: () => pasteNodes(at) },
+        null,
+        { label: "整理", onClick: () => { arrange(); requestAnimationFrame(() => void fitView(FIT)); } },
+        { label: "适应窗口", onClick: () => void fitView(FIT) },
+      ];
+    }
+    const all = selected();
+    if (all.length > 1) {
+      const nodeIds = all.filter((x) => x.kind === "node").map((x) => x.id);
+      return [
+        { label: `复制 ${nodeIds.length} 个节点`, disabled: !nodeIds.length, onClick: () => void copyNodes(nodeIds) },
+        null,
+        { label: `删除选中的 ${all.length} 个`, danger: true, onClick: removeSelected },
+      ];
+    }
+    if (on.kind === "node") {
+      const n = project.nodes?.find((x) => x.id === on.id);
+      if (!n) return [];
+      return [
+        { label: "用当前姿态更新", disabled: !armReady, title: needArm, onClick: () => updateNodeFromArm(n.id) },
+        { label: "复制", onClick: () => void copyNodes([n.id]) },
+        { label: "重命名", onClick: () => requestAnimationFrame(() => {
+          const field = document.querySelector<HTMLInputElement>('input[aria-label="节点名字"]');
+          field?.focus();
+          field?.select();
+        }) },
+        ...(isEnd(project, n.id) ? [] : [{ label: n.stop ? "取消停留" : "设为停留", onClick: () => updateNode(n.id, { stop: !n.stop }) }]),
+        null,
+        { label: "删除", danger: true, onClick: removeSelected },
+      ];
+    }
+    const e = project.edges?.find((x) => x.id === on.id);
+    if (!e) return [];
+    const noTarget = !e.target_id && !(project.targets ?? []).length;
+    return [
+      ...TYPES.map((t): MenuItem => ({
+        label: TYPE_NAME[t], checked: e.type === t, disabled: t === "orbit" && noTarget, title: t === "orbit" && noTarget ? "先加一个目标点" : undefined,
+        onClick: () => void setEdgeType(e.id, t),
+      })),
+      null,
+      { label: "删除", danger: true, onClick: removeSelected },
+    ];
   };
 
   const onDrop = (ev: React.DragEvent) => {
@@ -207,16 +368,26 @@ export function Canvas() {
   };
 
   return (
-    <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: "relative" }}
+    <div ref={wrap} style={{ flex: 1, minWidth: 0, minHeight: 0, position: "relative" }}
+      onPointerMove={(e) => {
+        pointer.current = { x: e.clientX, y: e.clientY };
+        if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 8) endPress();
+      }}
+      onPointerLeave={() => { pointer.current = null; }}
+      onPointerDownCapture={startPress} onPointerUpCapture={endPress} onPointerCancelCapture={endPress}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("text/keypose-id")) e.preventDefault(); }} onDrop={onDrop}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode="dark" fitView minZoom={0.3} maxZoom={2}
         snapToGrid snapGrid={[GRID, GRID]}
-        deleteKeyCode={null} selectionKeyCode={null} multiSelectionKeyCode={null}
-        onNodesChange={onNodesChange}
-        onNodeClick={(_, n) => useCompose.setState({ selection: { kind: "node", id: n.id } })}
-        onEdgeClick={(_, e) => useCompose.setState({ selection: { kind: "edge", id: e.id }, rangeEnd: null })}
-        onPaneClick={() => useCompose.setState({ selection: null, rangeEnd: null })}
+        deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={null}
+        onSelectionStart={() => { boxing.current = true; }} onSelectionEnd={() => { boxing.current = false; }}
+        onNodesChange={onNodesChange} onNodeDragStart={onNodeDragStart} onNodeDragStop={onNodeDragStop}
+        onNodeClick={(ev, n) => pick(ev, { kind: "node", id: n.id })}
+        onEdgeClick={(ev, e) => pick(ev, { kind: "edge", id: e.id })}
+        onPaneClick={() => select([])}
+        onNodeContextMenu={(ev, n) => onContext({ kind: "node", id: n.id })(ev)}
+        onEdgeContextMenu={(ev, e) => onContext({ kind: "edge", id: e.id })(ev)}
+        onPaneContextMenu={onContext(null)}
         isValidConnection={(c) => canConnect(project, c.source, c.target)}
         onConnect={(c) => addEdge(c.source, c.target)}
         proOptions={{ hideAttribution: true }}
@@ -226,9 +397,10 @@ export function Canvas() {
         <Panel position="bottom-left"><Legend /></Panel>
         <Panel position="top-left">
           <button className="btn sm" type="button" title="按链的顺序排成一行"
-            onClick={() => { arrange(); requestAnimationFrame(() => void fitView({ padding: 0.2, maxZoom: 1.2 })); }}>整理</button>
+            onClick={() => { arrange(); requestAnimationFrame(() => void fitView(FIT)); }}>整理</button>
         </Panel>
       </ReactFlow>
+      {menu && <Menu x={menu.x} y={menu.y} label="画布菜单" items={menuItems()} onClose={closeMenu} />}
       {(project.nodes ?? []).length === 0 && (
         <div className="dim" style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
           从右侧关键姿态拖进来，或在右边点"用当前姿态加节点"

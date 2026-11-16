@@ -89,3 +89,15 @@ input[type="range"] { width: 100%; margin: 4px 0 0; accent-color: var(--accent);
   outline: none; font-size: var(--fs-md);
 }
 .txt:focus { border-color: var(--accent); }
+
+/* pop-up menu rows (ui/Menu.tsx) */
+.menu-item {
+  height: 28px; padding: 0 10px; display: flex; align-items: center; gap: 8px; border: 0; border-radius: var(--r-sm);
+  background: transparent; font: inherit; font-size: var(--fs-sm); text-align: left; white-space: nowrap; cursor: pointer;
+}
+.menu-item:hover:not(:disabled) { background: var(--hover); }
+.menu-item:disabled { cursor: not-allowed; }
+
+/* React Flow draws a box around a multi-selection that takes the clicks meant for the nodes under it;
+   the selected nodes are already outlined and drag together without it */
+.react-flow__nodesselection { display: none; }
