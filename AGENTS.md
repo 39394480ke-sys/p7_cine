@@ -66,7 +66,7 @@
 | 机器 | 地址 | 环境 |
 | --- | --- | --- |
 | Mac | 本机，代码在 `/Users/ke/dev/reBot_cine` | mamba 环境 `cine`，装 `.[computer]` |
-| 树莓派 4B | `bensonpi@192.168.1.108`（网线，主机名 BensonPi），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
+| 树莓派 4B | `bensonpi@192.168.1.107`（网线，主机名 BensonPi），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
 
 树莓派地址写在两处：脚本从 `scripts/pi.env` 读；网页从 `data/computer/settings.json` 读（本地服务第一次启动时自动生成）。
 

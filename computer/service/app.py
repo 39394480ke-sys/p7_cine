@@ -51,7 +51,7 @@ log = logging.getLogger("computer")
 
 
 class Settings(BaseModel):
-    pi_host: str = "192.168.1.108"
+    pi_host: str = "192.168.1.107"
     pi_port: int = 8000
 
 
