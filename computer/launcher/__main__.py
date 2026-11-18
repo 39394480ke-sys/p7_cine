@@ -74,7 +74,7 @@ class Bridge:
         self._app = app
 
     def action(self, name):
-        if name in {'real', 'sim', 'sync', 'console', 'stop', 'board:rdk', 'board:pi'}:
+        if name in {'real', 'sim', 'sync', 'console', 'stop', 'address', 'board:rdk', 'board:pi'}:
             self._app.enqueue(name)
 
     def answer(self, value):
@@ -104,10 +104,12 @@ class Application:
         if not self.closing.is_set():
             self.panel.evaluate_js(f'window.{method}({json.dumps(value, ensure_ascii=False)})')
 
-    def ask(self, title, message, choices):
+    def ask(self, title, message, choices, text=None):
+        """With text: the dialog has an input starting with it, and the first choice answers
+        with what was typed."""
         self.answer = None
         self.answered.clear()
-        self.emit('ask', dict(title=title, message=message, choices=choices))
+        self.emit('ask', dict(title=title, message=message, choices=choices, text=text))
         while not self.answered.wait(.1):
             if self.closing.is_set():
                 return None
@@ -161,24 +163,38 @@ class Application:
                         self.console = None
             window.events.closed += closed
 
-    def switch_board(self, board):
-        """Only while the current board's arm is not enabled (or the board is unreachable):
-        the console would otherwise lose an arm that is holding or moving."""
-        if board == self.backend.board:
-            return
+    def retarget(self, what, change):
+        """Point the Mac at another board or address. Only while the current board's arm is not
+        enabled (or the board is unreachable): the console would otherwise lose an arm that is
+        holding or moving."""
         kind, status = self.backend.check()
         if status and status['state'] not in SAFE:
-            raise RuntimeError(f'{self.backend.board_name}上的机械臂还在使能（{STATE_NAMES.get(status["state"], status["state"])}），'
-                               '先在网页上失能，再切换主控板。')
-        self.backend.switch_board(board)
+            raise RuntimeError(f'{self.backend.board_name} 上的机械臂还在使能（{STATE_NAMES.get(status["state"], status["state"])}），'
+                               f'先在网页上失能，再{what}。')
+        change()
         with self.lock:
             console = self.console
-        if console is not None:  # the page reads the board when it loads
+        if console is not None:  # the page reads the board and address when it loads
             console.evaluate_js('location.reload()')
+
+    def switch_board(self, board):
+        if board != self.backend.board:
+            self.retarget('切换主控板', lambda: self.backend.switch_board(board))
+
+    def edit_address(self):
+        ip = self.ask(f'{self.backend.board_name} 的地址',
+                      '换网或重启后地址变了，在这里填新的 IP。填 default 恢复默认地址。',
+                      [[True, '保存'], [None, '取消']], text=self.backend.host)
+        if not isinstance(ip, str) or not ip.strip() or ip.strip() == self.backend.host:
+            return
+        self.retarget('修改地址', lambda: self.backend.set_address(ip.strip()))
 
     def operate(self, name):
         if name.startswith('board:'):
             self.switch_board(name.split(':', 1)[1])
+            return
+        if name == 'address':
+            self.edit_address()
             return
         if name == 'console':
             self.open_console()

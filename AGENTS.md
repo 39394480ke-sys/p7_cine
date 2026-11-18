@@ -70,7 +70,7 @@ Mac 加一块主控板。主控板现在换成 RDK X5（地瓜黑客松），树
 | RDK X5（默认） | `sunrise@192.168.127.10`（网线直连 Mac，出厂固定 IP；主机名 BensonRDK），代码在 `~/reBot_cine` | RDK OS 3.5.0（Ubuntu 22.04），系统 Python 3.10 不用；Miniforge 在 `~/miniforge3`，环境 `cine`（Python 3.12），装 `.[pi]` |
 | 树莓派 4B（备用） | `bensonpi@192.168.1.107`（网线，主机名 BensonPi），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
 
-选哪块板：平时在 reBot_cine App 控制面板右上角点「RDK X5 | 树莓派」；当前板上的机械臂使能着时不让切，先在网页上失能。切换后控制台网页自动刷新，原来那块板上的服务不动。命令行也可以：`scripts/use_board.sh rdk` 或 `pi`，不带参数显示当前选的。两种方式都写 `data/computer/board`（不进仓库），并把网页读的 `data/computer/settings.json`（地址和板名）改成同一块；两块板的地址写在 `scripts/pi.env`。网页文字里的「RDK」「树莓派」跟着这个选择。
+选哪块板：平时在 reBot_cine App 控制面板右上角点「RDK X5 | 树莓派」；当前板上的机械臂使能着时不让切，先在网页上失能。切换后控制台网页自动刷新，原来那块板上的服务不动。换网或重启后地址变了：点面板上地址旁的「改地址」填新 IP（填 default 恢复默认），同样要先失能。命令行也可以：`scripts/use_board.sh rdk` 或 `pi` 切换，`scripts/use_board.sh rdk 192.168.1.50` 切换并改 IP，不带参数显示当前的。都写在 `data/computer/`（不进仓库）：`board` 是选哪块，`ip_rdk` / `ip_pi` 是改过的 IP，并把网页读的 `settings.json`（地址和板名）改成同一块；默认地址和登录用户名写在 `scripts/pi.env`。新地址的 SSH 主机指纹会自动接受；同一个地址指纹变了照样拒绝，那时先确认是不是同一块板。网页文字里的「RDK」「树莓派」跟着这个选择。
 
 RDK X5 的几点不同：
 - 直连 Mac 时没有外网，下载照样经 Mac 的代理；板子没联网时开机时间会回到 2000 年，HTTPS 下载会报证书无效，先用 Mac 的时间校准：`ssh sunrise@192.168.127.10 "sudo date -u -s '$(date -u '+%F %T')'"`。

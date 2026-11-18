@@ -50,6 +50,11 @@ class Backend:
         self.script("use_board.sh", board)
         self._load()
 
+    def set_address(self, ip):
+        """Save a new IP (or "default") for the current board."""
+        self.script("use_board.sh", self.board, ip)
+        self._load()
+
     def revision(self):
         return subprocess.check_output(["bash", "scripts/code_rev.sh"], cwd=self.root, text=True).strip()
 
@@ -65,7 +70,8 @@ class Backend:
             pass
         try:
             result = subprocess.run(
-                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", self.ssh_host,
+                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
+                 "-o", "StrictHostKeyChecking=accept-new", self.ssh_host,
                  "pgrep -f '^python -m pi[.]service' >/dev/null"],
                 capture_output=True, timeout=3,
             )
