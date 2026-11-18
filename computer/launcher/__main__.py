@@ -217,6 +217,7 @@ class Application:
             if mode is None or self.closing.is_set():
                 return
             self.backend.sync(mode)
+            return
         if not self.closing.is_set():
             self.open_console()
 

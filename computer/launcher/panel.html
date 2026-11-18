@@ -13,6 +13,12 @@ h1{font-size:20px;letter-spacing:.5px;margin:0;flex:1}
 .tag{font-size:12px;color:var(--dim);border:1px solid var(--edge);border-radius:999px;padding:3px 10px}
 .more{border:0;background:none;color:var(--dim);font-size:18px;line-height:1;padding:4px 8px;border-radius:6px}
 .more:hover,.more[aria-expanded=true]{background:#22262b;color:#e4e6e8}
+.sync{position:relative;display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:4px}
+.sync svg{width:18px;height:18px}
+.sync.mismatch{color:var(--warn)}
+.sync.mismatch::after{content:"";position:absolute;right:2px;top:2px;width:5px;height:5px;border-radius:50%;background:var(--bad)}
+.sync.syncing svg{animation:spin .8s linear infinite}
+@media(prefers-reduced-motion:reduce){.sync.syncing svg{animation:none}}
 .menu{position:absolute;right:24px;top:56px;min-width:168px;background:#1d2125;border:1px solid var(--edge);border-radius:8px;padding:4px;box-shadow:0 10px 28px #0009;z-index:5}
 .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:5px}
 .menu button:hover{background:#2a2f35}
@@ -28,6 +34,12 @@ h1{font-size:20px;letter-spacing:.5px;margin:0;flex:1}
 .mono{font-variant-numeric:tabular-nums}
 .ok{--c:var(--ok)}.on{--c:var(--accent)}.warn{--c:var(--warn)}.bad{--c:var(--bad)}
 
+.modes{display:flex;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:999px;background:#121416}
+.modes button{border:0;border-radius:999px;background:none;color:var(--dim);padding:4px 17px;line-height:18px}
+.modes button:hover{background:#22262b;color:#e4e6e8}
+.modes button[aria-checked=true]{background:#254139;color:var(--ok);cursor:default}
+.modes[aria-disabled=true]{opacity:.45;pointer-events:none}
+
 #note{height:20px;margin:12px 2px 0;display:flex;align-items:center;gap:8px;color:var(--warn);font-size:12px}
 #note:empty{visibility:hidden}
 #note::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--warn)}
@@ -39,11 +51,7 @@ h1{font-size:20px;letter-spacing:.5px;margin:0;flex:1}
 
 .enter{display:block;width:100%;border:0;border-radius:8px;padding:13px;background:var(--accent);color:#0c1013;font-size:14px;font-weight:600}
 .enter:hover{background:#8bd6e7}
-.tools{display:flex;gap:8px;margin-top:10px}
-.tools button{flex:1;border:1px solid var(--edge);background:none;color:#c9ced3;border-radius:6px;padding:8px 6px;font-size:12px}
-.tools button:hover{background:#22262b}
-.tools button[aria-current=true]{border-color:#2f5560;color:var(--accent);cursor:default;background:none}
-body.busy header button,body.busy .enter,body.busy .tools button,body.busy .link{opacity:.45;pointer-events:none}
+body.busy header button,body.busy .enter,body.busy .menu button,body.busy .link{opacity:.45;pointer-events:none}
 
 dialog{width:410px;border:1px solid var(--edge);border-radius:10px;background:#1d2125;color:#e4e6e8;padding:24px;box-shadow:0 12px 32px #0008}
 dialog::backdrop{background:#0009}
@@ -61,6 +69,7 @@ h2{font-size:17px;margin:0 0 14px}
 <header>
   <h1>reBot_cine</h1>
   <span id="board" class="tag" title="当前主控板">—</span>
+  <button id="sync" data-action="sync" class="more sync" title="代码已是最新" aria-label="代码已是最新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7a9 9 0 0 0-15-1L3 9m0-5v5h5M4 17a9 9 0 0 0 15 1l2-3m0 5v-5h-5"/></svg></button>
   <button id="more" class="more" aria-haspopup="menu" aria-expanded="false" aria-label="更多">⋯</button>
 </header>
 <div id="menu" class="menu" role="menu" hidden>
@@ -72,26 +81,34 @@ h2{font-size:17px;margin:0 0 14px}
 
 <div class="card" aria-live="polite">
   <div class="row"><span class="label">主控板</span><span id="connection" class="status mono">检查中…</span></div>
-  <div class="row"><span class="label">服务</span><span id="service" class="status">—</span></div>
+  <div class="row"><span id="service-label" class="label">服务</span><div id="service" class="modes" role="radiogroup" aria-labelledby="service-label" aria-disabled="true">
+    <button id="sim" data-action="sim" role="radio" aria-checked="false" tabindex="0" disabled>仿真</button>
+    <button id="real" data-action="real" role="radio" aria-checked="false" tabindex="-1" disabled>真机</button>
+  </div></div>
   <div class="row"><span class="label">机械臂</span><span id="state" class="status">—</span></div>
 </div>
 <div id="note"></div>
 <div id="progress" role="status"></div>
 
 <button data-action="console" class="enter">进入控制台</button>
-<div class="tools" role="group" aria-label="服务">
-  <button id="sim" data-action="sim">启动仿真</button>
-  <button id="real" data-action="real">启动真机</button>
-  <button data-action="sync">同步代码</button>
-</div>
-
 <dialog id="dialog" aria-labelledby="heading"><h2 id="heading"></h2><div id="message"></div><input id="text" type="text" spellcheck="false" autocomplete="off" hidden><div id="choices"></div></dialog>
 
 <script>
 const el=id=>document.getElementById(id);
 const NAMES={rdk:'RDK X5',pi:'树莓派'};
 const ENABLED=['HOLD','GRAVITY_COMP','TELEOP','MOVING_TO_START','PARKING','CALIBRATING','RUNNING','PAUSED'];
-const act=name=>window.pywebview&&window.pywebview.api.action(name);
+const act=name=>{
+  if(document.body.classList.contains('busy')||!window.pywebview)return;
+  if(name==='sync'){el('sync').classList.add('syncing');window.progress('正在处理…')}
+  return window.pywebview.api.action(name);
+};
+let modeAvailable=false;
+function updateDisabled(){
+  const busy=document.body.classList.contains('busy');
+  document.querySelectorAll('header button,.menu button,.enter,.link').forEach(b=>b.disabled=busy);
+  el('service').setAttribute('aria-disabled',busy||!modeAvailable);
+  for(const m of ['sim','real'])el(m).disabled=busy||!modeAvailable;
+}
 function status(id,text,tone){const e=el(id);e.textContent=text;e.className='status'+(id==='connection'?' mono':'')+(tone?' '+tone:'')}
 
 // data: board, host, kind (running | stopped | offline | unresponsive), mode (sim | real | null),
@@ -102,18 +119,22 @@ window.render=d=>{
   el('switch').textContent='切换到'+NAMES[other];el('switch').dataset.action='board:'+other;
   const reach=d.kind!=='offline';
   status('connection',(reach?'':'连不上 ')+d.host,reach?'ok':'warn');
-  status('service',d.mode?(d.mode==='sim'?'仿真':'真机'):{stopped:'未运行',offline:'未知',unresponsive:'无回应'}[d.kind]||'—',
-         d.mode?'ok':d.kind==='unresponsive'?'warn':'');
+  modeAvailable=d.kind==='running'||d.kind==='stopped';
   status('state',d.state_name||'—',d.state==='FAULT'?'bad':ENABLED.includes(d.state)?'on':'');
-  for(const m of ['sim','real']){const b=el(m),cur=d.mode===m;b.setAttribute('aria-current',cur);
-    b.textContent=cur?(m==='sim'?'仿真运行中':'真机运行中'):d.mode?(m==='sim'?'切到仿真':'切到真机'):(m==='sim'?'启动仿真':'启动真机')}
+  const current=d.kind==='running'?d.mode:null;
+  for(const m of ['sim','real']){const b=el(m);b.setAttribute('aria-checked',current===m);
+    b.tabIndex=m===(current==='real'?'real':'sim')?0:-1}
   const note=el('note');note.replaceChildren();
   const add=(text,label,action)=>{note.append(text);if(label){const b=document.createElement('button');b.className='link';b.textContent=label;b.onclick=()=>act(action);note.append(b)}};
   if(d.kind==='offline')add('连不上主控板','改地址','address');
   else if(d.kind==='unresponsive')add('服务无回应');
-  else if(d.mismatch)add('代码未同步','同步','sync');
+  const sync=el('sync');
+  sync.classList.toggle('mismatch',!!d.mismatch);
+  sync.title=d.mismatch?'代码未同步，点击同步':'代码已是最新';
+  sync.setAttribute('aria-label',sync.title);
+  updateDisabled();
 };
-window.progress=text=>{el('progress').textContent=text;document.body.classList.toggle('busy',!!text)};
+window.progress=text=>{el('progress').textContent=text;document.body.classList.toggle('busy',!!text);if(text)closeMenu();else el('sync').classList.remove('syncing');updateDisabled()};
 
 function closeMenu(){el('menu').hidden=true;el('more').setAttribute('aria-expanded','false')}
 el('more').onclick=e=>{e.stopPropagation();const open=el('menu').hidden;el('menu').hidden=!open;el('more').setAttribute('aria-expanded',open)};
@@ -131,5 +152,9 @@ window.ask=data=>{el('heading').textContent=data.title;el('message').textContent
 el('dialog').addEventListener('cancel',e=>{e.preventDefault();answer(null)});
 el('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();el('choices').firstChild.click()}});
 document.querySelectorAll('[data-action],#switch').forEach(b=>b.addEventListener('click',()=>{
-  if(b.getAttribute('aria-current')==='true')return;closeMenu();act(b.dataset.action)}));
+  if(b.disabled||b.getAttribute('aria-checked')==='true')return;closeMenu();act(b.dataset.action)}));
+el('service').addEventListener('keydown',e=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)||el('sim').disabled)return;
+  e.preventDefault();const next=el(e.target.id==='sim'?'real':'sim');e.target.tabIndex=-1;next.tabIndex=0;next.focus();
+});
 </script></html>
