@@ -9,6 +9,7 @@ from urllib.request import ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 SAFE = {"DISABLED", "DISCONNECTED"}
+BOARD_NAMES = {"rdk": "RDK X5", "pi": "树莓派"}  # BOARD in scripts/pi.env
 
 
 def read_json(url):
@@ -24,17 +25,18 @@ class Backend:
         self.local_process = None
         self.local_log = None
         raw = subprocess.check_output(
-            ["bash", "-c", 'source scripts/pi.env; printf "%s\\n" "$PI_HOST" "$PI_PORT"'],
+            ["bash", "-c", 'source scripts/pi.env; printf "%s\\n" "$BOARD" "$PI_HOST" "$PI_PORT"'],
             cwd=self.root, text=True,
         ).splitlines()
-        self.ssh_host, port = raw
+        board, self.ssh_host, port = raw
+        self.board_name = BOARD_NAMES[board]  # picked with scripts/use_board.sh
         self.host = self.ssh_host.split("@")[-1]
         self.port = int(port)
         settings = self.root / "data/computer/settings.json"
         if settings.exists():
             s = json.loads(settings.read_text())
             if (s["pi_host"], s["pi_port"]) != (self.host, self.port):
-                raise RuntimeError("settings.json 与 scripts/pi.env 的树莓派地址不一致，请先统一。")
+                raise RuntimeError("settings.json 与 scripts/pi.env 的主控板地址不一致，请运行 scripts/use_board.sh 统一。")
         else:
             settings.parent.mkdir(parents=True, exist_ok=True)
             settings.write_text(json.dumps({"pi_host": self.host, "pi_port": self.port}, indent=2) + "\n")
@@ -84,7 +86,7 @@ class Backend:
         if kind == "running" and status["state"] not in SAFE:
             raise RuntimeError("请先在网页上确认故障、失能，再同步并重启。")
         if kind not in {"running", "stopped"}:
-            raise RuntimeError("无法确认树莓派服务状态，拒绝同步。")
+            raise RuntimeError(f"无法确认{self.board_name}服务状态，拒绝同步。")
         self.script("sync.sh")
         return self.start(mode)
 

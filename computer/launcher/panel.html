@@ -6,15 +6,15 @@
 </style>
 <header><h1>reBot_cine</h1><span>控制面板</span></header>
 <div class="card" aria-live="polite">
-<div class="row"><span class="label">树莓派</span><span id="connection" class="value">检查中…</span></div>
+<div class="row"><span id="board" class="label">主控板</span><span id="connection" class="value">检查中…</span></div>
 <div class="row"><span class="label">服务</span><span id="service" class="value">检查中…</span></div>
 <div class="row"><span class="label">机械臂</span><span id="state" class="value">—</span></div>
 </div><div id="note"></div><div id="progress" role="status"></div>
-<div class="buttons"><button data-action="real">启动真机</button><button data-action="sim">启动仿真</button><button data-action="sync">同步代码</button><button data-action="console" class="primary">打开控制台</button><button data-action="stop" class="danger">停止树莓派服务</button></div>
+<div class="buttons"><button data-action="real">启动真机</button><button data-action="sim">启动仿真</button><button data-action="sync">同步代码</button><button data-action="console" class="primary">打开控制台</button><button data-action="stop" class="danger">停止主控板服务</button></div>
 <dialog id="dialog" aria-labelledby="heading"><h2 id="heading"></h2><div id="message"></div><div id="choices"></div></dialog>
 <script>
 const el=id=>document.getElementById(id);
-window.render=data=>{for(const id of ['connection','service','state','note'])el(id).textContent=data[id]||'';el('connection').classList.toggle('warn',data.warning);el('state').classList.toggle('fault',data.fault)};
+window.render=data=>{for(const id of ['board','connection','service','state','note'])el(id).textContent=data[id]||'';el('connection').classList.toggle('warn',data.warning);el('state').classList.toggle('fault',data.fault)};
 window.progress=text=>el('progress').textContent=text;
 function answer(value){el('dialog').close();window.pywebview.api.answer(value)}
 window.ask=data=>{el('heading').textContent=data.title;el('message').textContent=data.message;el('choices').replaceChildren();data.choices.forEach(([value,label],i)=>{const b=document.createElement('button');b.textContent=label;if(i===0)b.className='primary';b.onclick=()=>answer(value);el('choices').append(b)});el('dialog').showModal()};

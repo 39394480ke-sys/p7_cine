@@ -129,17 +129,18 @@ class Application:
         mismatch = bool(status and status['code_rev'] != rev)
         state = status['state'] if status else '—'
         self.emit('render', dict(
+            board=self.backend.board_name,
             connection=f"{'连不上' if kind == 'offline' else '已连接'} {self.backend.host}",
             service=('仿真' if status['is_sim'] else '真机') if status else
                     dict(stopped='未在运行', offline='未知', unresponsive='在运行，接口无回应')[kind],
             state=STATE_NAMES.get(state, state), fault=state == 'FAULT',
             warning=kind != 'running' or mismatch,
-            note='服务接口无回应，拒绝启停。请检查树莓派日志。' if kind == 'unresponsive' else
-                 '树莓派运行代码与 Mac 不一致，可同步代码并重启。' if mismatch else ''))
+            note=f'服务接口无回应，拒绝启停。请检查{self.backend.board_name}日志。' if kind == 'unresponsive' else
+                 f'{self.backend.board_name}运行代码与 Mac 不一致，可同步代码并重启。' if mismatch else ''))
         return kind, status, mismatch
 
     def mode(self):
-        return self.ask('启动模式', '选择树莓派服务的运行模式。',
+        return self.ask('启动模式', f'选择{self.backend.board_name}服务的运行模式。',
                         [['real', '真机'], ['sim', '仿真'], [None, '取消']])
 
     def open_console(self):
@@ -166,7 +167,7 @@ class Application:
             return
         kind, status = self.backend.check()
         if kind not in {'running', 'stopped'}:
-            raise RuntimeError('无法确认树莓派服务状态，拒绝启停或同步。')
+            raise RuntimeError(f'无法确认{self.backend.board_name}服务状态，拒绝启停或同步。')
         if name in {'real', 'sim'}:
             if status and status['is_sim'] == (name == 'sim'):
                 self.open_console()
@@ -189,7 +190,7 @@ class Application:
     def initial(self):
         kind, status, mismatch = self.refresh()
         if kind == 'offline':
-            if self.ask('离线编排', f'连不上树莓派 {self.backend.host}，要离线只开编排页吗？',
+            if self.ask('离线编排', f'连不上{self.backend.board_name} {self.backend.host}，要离线只开编排页吗？',
                         [[True, '打开控制台'], [False, '取消']]):
                 self.open_console()
         elif kind == 'stopped':
@@ -197,7 +198,7 @@ class Application:
             if mode:
                 self.operate(mode)
         elif kind == 'running':
-            if mismatch and self.ask('同步代码', '代码版本不一致，要同步并重启树莓派服务吗？\n须先在网页上确认故障、失能。',
+            if mismatch and self.ask('同步代码', f'代码版本不一致，要同步并重启{self.backend.board_name}服务吗？\n须先在网页上确认故障、失能。',
                                      [[True, '同步并重启'], [False, '暂不同步']]):
                 self.operate('sync')
             else:
