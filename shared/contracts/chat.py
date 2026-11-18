@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import Field
 from .common import Contract
+from .proposal import ArmProposal
+from .trajectory import Trajectory
 
 
 class ChatSelection(Contract):
@@ -13,6 +15,7 @@ class ChatSelection(Contract):
 
 
 class ChatContext(Contract):
+    client_id: str | None = None
     page: Literal["find", "compose"]
     project_id: str | None = None
     project_name: str | None = None
@@ -40,5 +43,11 @@ class ChatTurn(Contract):
 
 
 class ChatHistory(Contract):
+    proposals: list[ArmProposal] = Field(default_factory=list)
     messages: list[ChatMessage] = Field(default_factory=list)
     turn: ChatTurn | None = None
+
+
+class ChatArchive(ChatHistory):
+    """磁盘存储；HTTP 和事件只返回 ChatHistory，不附带整条轨迹。"""
+    trajectories: dict[str, Trajectory] = Field(default_factory=dict)

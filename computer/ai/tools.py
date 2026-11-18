@@ -401,3 +401,18 @@ class AITools:
         k = resolve(self.store.keyposes(), keypose, "关键姿态")
         self.service.delete_keypose(k.id)
         return {"deleted": k.id, "name": k.name}
+
+    @tool
+    def propose_arm_action(self, kind: str, camera: str | None = None, keypose_name: str | None = None, project: str | None = None) -> dict:
+        """提出操作卡片，绝不发命令。kind：acquire_control/release_control/enable/disable/gravity_comp_on/gravity_comp_off/set_camera/save_keypose/upload/start/pause/resume/abort/ack_fault/calibrate_payload。camera 为相机名，keypose_name 为姿态名，project 为工程名/id；时间秒。需要确认的操作须用户点卡片，可 wait_proposal 等结果。"""
+        return self.service.proposals.propose(self, kind, camera, keypose_name, project)
+
+    @tool
+    def list_proposals(self, limit: int = 10) -> list[dict]:
+        """最近的操作卡片及执行结果，默认最近 10 张。"""
+        return self.service.proposals.list(limit)
+
+    @tool
+    def open_project(self, project: str) -> dict:
+        """按名字/id让发起本轮消息的网页打开工程并切到编排页；无轮次时通知所有网页。"""
+        return self.service.proposals.open_project(self, project)

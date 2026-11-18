@@ -1,0 +1,105 @@
+// Only this browser executor converts a proposal into an existing control-channel command.
+import type { ArmProposal, ProposalExecution, ProposalReport } from "../contracts";
+import { useStore } from "./store";
+import { gates, STATE_TEXT } from "./gating";
+import { run } from "./link";
+import { loadChat, useChat } from "./chat";
+import { sync } from "./local";
+
+export const isProposalPage = (p: ArmProposal) => p.target_client_id === useStore.getState().clientId;
+export function proposalProblem(p: ArmProposal): string | null {
+  const s = useStore.getState(), st = s.status, old = p.snapshot;
+  if (Date.now() - Date.parse(p.created_at) >= 300000) return "等待超过 5 分钟";
+  if (s.conn !== "online" || !st) return "未连接主控板";
+  if (st.state !== old.state) return `机械臂状态已从 ${STATE_TEXT[old.state][0]} 变为 ${STATE_TEXT[st.state][0]}`;
+  if (st.robot_config_version !== old.robot_config_version) return "机械臂配置版本已变化";
+  if (st.camera.name !== old.camera.name || st.camera.version !== old.camera.version) return "相机或版本已变化";
+  if (st.owner !== old.owner) return "控制权已变化";
+  if (p.kind === "start") {
+    if (st.traj_id !== old.traj_id) return "已上传轨迹已变化";
+    const q = p.preview?.start_q, tolerance = p.preview?.start_tolerance;
+    if (!q || tolerance == null) return "缺少轨迹起点信息";
+    const away = (angles: number[]) => Math.max(...angles.map((v, i) => Math.abs(v - q[i]))) > tolerance;
+    if (away(st.q_cmd) !== away(old.q_cmd)) return "保持位置已变化，请重新确认起点预览";
+  }
+  const g = gates(s.conn, st, s.clientId, s.cameras, s.tab, s.mode, s.target);
+  const allowed: Record<ArmProposal["kind"], boolean> = {
+    acquire_control: g.online && g.control !== "other", release_control: g.mine,
+    enable: g.enable, disable: g.disable, gravity_comp_on: g.handOn, gravity_comp_off: g.handOff,
+    set_camera: g.setCamera, save_keypose: g.saveKeypose, upload: g.upload, start: g.start,
+    pause: g.pause || !!g.stop, resume: g.resume, abort: g.abort || (g.mine && st.state === "CALIBRATING"),
+    ack_fault: g.ackFault, calibrate_payload: g.calibrate,
+  };
+  return allowed[p.kind] ? null : "当前状态不允许此操作";
+}
+async function post<T>(id: string, action: string, body: unknown): Promise<T> {
+  const r = await fetch(`/api/ai/proposals/${encodeURIComponent(id)}/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "操作卡片更新失败");
+  return data as T;
+}
+const inflight = new Set<string>();
+// Retry only result delivery, never a command. A lost claim response cannot cause a second execution.
+const reports = new Map<string, ProposalReport>();
+async function report(id: string, body: ProposalReport): Promise<void> {
+  reports.set(id, body);
+  await post(id, "result", body);
+  reports.delete(id);
+  await loadChat();
+}
+export async function executeProposal(p: ArmProposal, confirmed = false): Promise<void> {
+  if (!isProposalPage(p) || p.status !== "pending" || inflight.has(p.id) || (p.needs_confirm && !confirmed)) return;
+  inflight.add(p.id);
+  const client_id = useStore.getState().clientId;
+  try {
+    let reason = proposalProblem(p);
+    if (reason) { await report(p.id, { client_id, status: "expired", message: reason }); return; }
+    const execution = await post<ProposalExecution>(p.id, "claim", { client_id, status: useStore.getState().status });
+    reason = proposalProblem(execution.proposal);
+    if (p.kind === "upload" && !execution.trajectory) reason = "预览轨迹已丢失";
+    if (reason) { await report(p.id, { client_id, status: "expired", message: reason }); return; }
+    const payload = p.kind === "upload" ? execution.trajectory as unknown as Record<string, unknown>
+      : p.kind === "set_camera" || p.kind === "calibrate_payload" ? { name: p.camera }
+      : p.kind === "save_keypose" ? { name: p.keypose_name } : undefined;
+    const result = await run(p.kind, payload, p.id);
+    await report(p.id, { client_id, status: result.ok ? "executed" : "failed", message: result.message, result });
+    if (result.ok && p.kind === "save_keypose") await sync(true);
+  } catch (e) {
+    useStore.getState().showToast(e instanceof Error ? e.message : "操作卡片更新失败");
+    await loadChat();
+  } finally { inflight.delete(p.id); }
+}
+export async function cancelProposal(p: ArmProposal): Promise<void> {
+  if (!isProposalPage(p) || p.status !== "pending" || inflight.has(p.id)) return;
+  inflight.add(p.id);
+  try { await report(p.id, { client_id: useStore.getState().clientId, status: "cancelled", message: "已取消" }); }
+  catch (e) { useStore.getState().showToast(e instanceof Error ? e.message : "取消失败"); }
+  finally { inflight.delete(p.id); }
+}
+export function startProposals(): () => void {
+  const pump = () => {
+    for (const p of useChat.getState().history.proposals ?? []) {
+      if (p.status !== "pending" || !isProposalPage(p) || inflight.has(p.id)) continue;
+      // Do not expire a valid card just because this tab is reconnecting.
+      if (useStore.getState().conn !== "online") continue;
+      if (proposalProblem(p)) {
+        inflight.add(p.id);
+        void report(p.id, { client_id: useStore.getState().clientId, status: "expired", message: proposalProblem(p)! })
+          .catch(() => {}).finally(() => inflight.delete(p.id));
+      } else if (!p.needs_confirm) void executeProposal(p);
+    }
+  };
+  const offChat = useChat.subscribe(pump), offStore = useStore.subscribe(pump);
+  const timer = setInterval(() => {
+    for (const [id, body] of reports) {
+      if (inflight.has(id)) continue;
+      inflight.add(id);
+      void report(id, body).catch(() => {}).finally(() => inflight.delete(id));
+    }
+    pump();
+  }, 2000);
+  pump();
+  return () => { offChat(); offStore(); clearInterval(timer); };
+}

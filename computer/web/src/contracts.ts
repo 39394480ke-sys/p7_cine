@@ -16,6 +16,18 @@ export type CommandType =
   | "abort"
   | "ack_fault"
   | "save_keypose";
+export type RobotState =
+  | "DISCONNECTED"
+  | "DISABLED"
+  | "HOLD"
+  | "GRAVITY_COMP"
+  | "TELEOP"
+  | "MOVING_TO_START"
+  | "PARKING"
+  | "CALIBRATING"
+  | "RUNNING"
+  | "PAUSED"
+  | "FAULT";
 export type ErrorCode =
   | "UNREACHABLE"
   | "SINGULAR"
@@ -41,20 +53,9 @@ export type ErrorCode =
   | "CAN_ERROR"
   | "POWER_LOSS"
   | "HEARTBEAT_LOST";
-export type RobotState =
-  | "DISCONNECTED"
-  | "DISABLED"
-  | "HOLD"
-  | "GRAVITY_COMP"
-  | "TELEOP"
-  | "MOVING_TO_START"
-  | "PARKING"
-  | "CALIBRATING"
-  | "RUNNING"
-  | "PAUSED"
-  | "FAULT";
 
 export interface Contracts {
+  ArmProposal?: ArmProposal;
   CalibProgress?: CalibProgress;
   CalibResult?: CalibResult;
   CameraNamePayload?: CameraNamePayload;
@@ -84,6 +85,10 @@ export interface Contracts {
   Pose?: Pose;
   Preview?: Preview;
   Project?: Project;
+  ProposalClaim?: ProposalClaim;
+  ProposalExecution?: ProposalExecution;
+  ProposalPreview?: ProposalPreview;
+  ProposalReport?: ProposalReport;
   Quat?: Quat;
   RobotConfig?: RobotConfig;
   RobotState?: RobotState;
@@ -96,6 +101,72 @@ export interface Contracts {
   TrackResult?: TrackResult;
   Trajectory?: Trajectory;
   Workspace?: Workspace;
+}
+export interface ArmProposal {
+  id: string;
+  turn_id?: string | null;
+  created_at: string;
+  kind: CommandType;
+  camera?: string | null;
+  keypose_name?: string | null;
+  project_id?: string | null;
+  title: string;
+  needs_confirm: boolean;
+  preview?: ProposalPreview | null;
+  snapshot: RobotStatus;
+  target_client_id: string;
+  status?: "pending" | "executing" | "executed" | "failed" | "cancelled" | "expired";
+  message?: string;
+  result?: CommandResult | null;
+  executor_client_id?: string | null;
+}
+export interface ProposalPreview {
+  message?: string;
+  duration?: number | null;
+  ok?: boolean | null;
+  issues?: string[];
+  start_q?: [number, number, number, number, number, number] | null;
+  start_tolerance?: number | null;
+}
+export interface RobotStatus {
+  state: RobotState;
+  is_sim: boolean;
+  /**
+   * @minItems 6
+   * @maxItems 6
+   */
+  q: [number, number, number, number, number, number];
+  /**
+   * @minItems 6
+   * @maxItems 6
+   */
+  q_cmd: [number, number, number, number, number, number];
+  camera_pose: Pose;
+  owner?: string | null;
+  traj_id?: string | null;
+  traj_time?: number | null;
+  calib_progress?: CalibProgress | null;
+  calib_result?: CalibResult | null;
+  fault?: Fault | null;
+  robot_config_version: number;
+  camera: CameraRef;
+}
+export interface Pose {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  pos: [number, number, number];
+  quat: Quat;
+}
+/**
+ * Orientation as a quaternion with named fields, so the order cannot be mixed up.
+ */
+export interface Quat {
+  w: number;
+  x: number;
+  y: number;
+  z: number;
 }
 export interface CalibProgress {
   done: number;
@@ -111,6 +182,26 @@ export interface CalibResult {
   mass?: number | null;
   com?: [number, number, number] | null;
   rms?: number | null;
+}
+export interface Fault {
+  code: ErrorCode;
+  message: string;
+}
+/**
+ * Points at one camera profile in the camera library.
+ */
+export interface CameraRef {
+  name: string;
+  version: number;
+}
+export interface CommandResult {
+  request_id: string;
+  ok: boolean;
+  error_code?: ErrorCode | null;
+  message?: string;
+  data?: {
+    [k: string]: unknown;
+  } | null;
 }
 /**
  * Payload of set_camera and calibrate_payload.
@@ -133,31 +224,8 @@ export interface CameraProfile {
   hfov_deg?: number | null;
   note?: string;
 }
-export interface Pose {
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  pos: [number, number, number];
-  quat: Quat;
-}
-/**
- * Orientation as a quaternion with named fields, so the order cannot be mixed up.
- */
-export interface Quat {
-  w: number;
-  x: number;
-  y: number;
-  z: number;
-}
-/**
- * Points at one camera profile in the camera library.
- */
-export interface CameraRef {
-  name: string;
-  version: number;
-}
 export interface ChatContext {
+  client_id?: string | null;
   page: "find" | "compose";
   project_id?: string | null;
   project_name?: string | null;
@@ -169,6 +237,7 @@ export interface ChatSelection {
   name?: string | null;
 }
 export interface ChatHistory {
+  proposals?: ArmProposal[];
   messages?: ChatMessage[];
   turn?: ChatTurn | null;
 }
@@ -197,15 +266,6 @@ export interface Command {
 export interface Payload {
   [k: string]: unknown;
 }
-export interface CommandResult {
-  request_id: string;
-  ok: boolean;
-  error_code?: ErrorCode | null;
-  message?: string;
-  data?: {
-    [k: string]: unknown;
-  } | null;
-}
 export interface Curve {
   kind?: "auto";
 }
@@ -217,10 +277,6 @@ export interface Edge {
   target_id?: string | null;
   duration: number;
   curve?: Curve;
-}
-export interface Fault {
-  code: ErrorCode;
-  message: string;
 }
 export interface Interval {
   from: string;
@@ -248,9 +304,18 @@ export interface KeyPose {
   camera: CameraRef;
 }
 export interface LocalEvent {
-  kind: "project_saved" | "project_deleted" | "cache_changed" | "chat_message" | "turn_changed" | "chat_cleared";
+  kind:
+    | "project_saved"
+    | "project_deleted"
+    | "cache_changed"
+    | "chat_message"
+    | "turn_changed"
+    | "chat_cleared"
+    | "proposal_changed"
+    | "open_project";
   project_id?: string | null;
   project?: Project | null;
+  target_client_id?: string | null;
   source: string;
   turn_id?: string | null;
   chat?: ChatHistory | null;
@@ -343,6 +408,20 @@ export interface Section {
 export interface Preview {
   points?: [number, number, number][];
   speeds?: number[];
+}
+export interface ProposalClaim {
+  client_id: string;
+  status: RobotStatus;
+}
+export interface ProposalExecution {
+  proposal: ArmProposal;
+  trajectory?: Trajectory | null;
+}
+export interface ProposalReport {
+  client_id: string;
+  status: "executed" | "failed" | "cancelled" | "expired";
+  message?: string;
+  result?: CommandResult | null;
 }
 export interface RobotConfig {
   version: number;
@@ -460,29 +539,6 @@ export interface RobotConfig {
 }
 export interface Workspace {
   z_min: number;
-}
-export interface RobotStatus {
-  state: RobotState;
-  is_sim: boolean;
-  /**
-   * @minItems 6
-   * @maxItems 6
-   */
-  q: [number, number, number, number, number, number];
-  /**
-   * @minItems 6
-   * @maxItems 6
-   */
-  q_cmd: [number, number, number, number, number, number];
-  camera_pose: Pose;
-  owner?: string | null;
-  traj_id?: string | null;
-  traj_time?: number | null;
-  calib_progress?: CalibProgress | null;
-  calib_result?: CalibResult | null;
-  fault?: Fault | null;
-  robot_config_version: number;
-  camera: CameraRef;
 }
 export interface SaveKeyposePayload {
   name: string;

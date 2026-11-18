@@ -38,7 +38,7 @@ def create_mcp(service):
         "工程是一条单链，不分叉、不成环。工程、节点、目标点和关键姿态用 id 或名字指定；"
         "连线用 id 或起点名>终点名。重名请用 id。位置用米，角度用弧度，时间用秒。"
         "改动自动保存并实时显示在网页，可 Ctrl-Z 撤销。改完建议运行 plan_project。"
-        "只读取机械臂状态和编辑工程，没有运动控制工具。"
+        "动臂只能 propose_arm_action 提案，由网页执行；needs_confirm 为真时必须等用户确认，wait_proposal 可等结果串起多步操作。"
         "中转循环：先 wait_for_message，处理消息（可调用编排工具），再 reply，然后再次 wait_for_message。"
         "同一轮的工程改动可一次撤销；用户停止后不要继续编辑，重新等待消息。"))
     api = AITools(service)
@@ -72,6 +72,17 @@ def create_mcp(service):
                 cancel.set()
                 with chat.condition:
                     chat.condition.notify_all()
+
+        @server.tool()
+        async def wait_proposal(id: str, timeout: float = 120) -> dict:
+            """等待操作卡片终态（执行、失败、取消、过期），timeout 单位秒，超时返回当前状态；用于串起先使能、再下发、再开始。"""
+            cancel = threading.Event()
+            try:
+                return await asyncio.to_thread(service.proposals.wait, id, timeout, cancel)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+            finally:
+                cancel.set()
 
         @server.tool()
         async def reply(text: str) -> dict:

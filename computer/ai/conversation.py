@@ -10,7 +10,7 @@ import threading
 import time
 from uuid import uuid4
 
-from shared.contracts import ChatHistory, ChatMessage, ChatRequest, ChatTurn, LocalEvent
+from shared.contracts import ChatArchive, ChatHistory, ChatMessage, ChatRequest, ChatTurn, LocalEvent
 
 # 包装层提供调用者身份，内置助手也可用；不作为消息数据或配置保存。
 relay_client = ContextVar("relay_client", default=None)
@@ -20,7 +20,7 @@ class Conversation:
     def __init__(self, path: Path, emit, store):
         self.path, self.emit, self.store = path, emit, store
         self.condition = threading.Condition(threading.RLock())
-        self.history = ChatHistory.model_validate_json(path.read_text()) if path.exists() else ChatHistory()
+        self.history = ChatArchive.model_validate_json(path.read_text()) if path.exists() else ChatArchive()
         self.known_turns = {m.turn_id for m in self.history.messages}
         self.claims: dict[str, str] = {}
         self.closed = False
@@ -31,7 +31,7 @@ class Conversation:
 
     def snapshot(self):
         with self.condition:
-            return self.history.model_copy(deep=True)
+            return ChatHistory.model_validate(self.history.model_dump(exclude={"trajectories"}))
 
     def _persist(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -129,10 +129,21 @@ class Conversation:
             self.condition.notify_all()
             return self.snapshot()
 
+    def origin_client(self):
+        with self.condition:
+            t = self._active()
+            if not t:
+                return None
+            m = next(m for m in self.history.messages if m.turn_id == t.turn_id and m.role == "user")
+            return m.context.client_id if m.context else None
+
     def stop(self):
         with self.condition:
             if self._active():
                 self.history.turn.state = "stopped"
+                for p in self.history.proposals:
+                    if p.turn_id == self.history.turn.turn_id and p.status == "pending":
+                        p.status, p.message = "cancelled", "本轮已停止"
                 self._persist()
                 self._broadcast("turn_changed")
                 self.condition.notify_all()
@@ -140,8 +151,10 @@ class Conversation:
 
     def clear(self):
         with self.condition:
+            if any(p.status == "executing" for p in self.history.proposals):
+                raise ValueError("操作结果尚未返回，请等卡片执行结束再清空对话")
             self.stop()
-            self.history = ChatHistory()
+            self.history = ChatArchive()
             self._persist()
             self._broadcast("chat_cleared")
             return self.snapshot()

@@ -31,10 +31,11 @@ from fastapi.staticfiles import StaticFiles
 
 from computer.ai.mcp import create_mcp
 from computer.ai.conversation import Conversation
+from computer.ai.proposals import Proposals
 from computer.service.events import EventHub
 from computer.service.local import LocalService, DATA_DIR, ROBOT_DIR, WEB_DIST, Settings, load_settings, event_origin
 from computer.tracking import TrackingSession, models
-from shared.contracts import TrackFrame, Project, ChatRequest, ChatHistory
+from shared.contracts import (TrackFrame, Project, ChatRequest, ChatHistory, ProposalClaim, ProposalReport, ProposalExecution, ArmProposal)
 
 log = logging.getLogger("computer")
 
@@ -44,6 +45,8 @@ def create_app() -> FastAPI:
     service = LocalService(events.emit)
     chat = Conversation(DATA_DIR / "ai_chat.json", events.emit, service.store)
     service.conversation = chat
+    proposals = Proposals(service, chat)
+    service.proposals = proposals
     mcp = create_mcp(service)
     mcp_app = mcp.streamable_http_app()
     active_track: tuple[WebSocket, TrackingSession] | None = None
@@ -52,11 +55,19 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         models.start()
+        async def expire_proposals():
+            while True:
+                await asyncio.to_thread(proposals.expire)
+                await asyncio.sleep(1)
+        expiry = asyncio.create_task(expire_proposals())
         try:
             events.loop = asyncio.get_running_loop()
             async with mcp.session_manager.run():
                 yield
         finally:
+            expiry.cancel()
+            with suppress(asyncio.CancelledError):
+                await expiry
             chat.close()
             if active_track is not None:
                 socket, session = active_track
@@ -182,7 +193,24 @@ def create_app() -> FastAPI:
 
     @app.delete("/api/ai/chat")
     def clear_chat() -> ChatHistory:
-        return chat.clear()
+        try:
+            return chat.clear()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/ai/proposals/{proposal_id}/claim")
+    def claim_proposal(proposal_id: str, body: ProposalClaim) -> ProposalExecution:
+        try:
+            return proposals.claim(proposal_id, body)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/ai/proposals/{proposal_id}/result")
+    def proposal_result(proposal_id: str, body: ProposalReport) -> ArmProposal:
+        try:
+            return proposals.report(proposal_id, body)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     app.router.routes.extend(mcp_app.routes)
 

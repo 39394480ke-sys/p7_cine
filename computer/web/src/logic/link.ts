@@ -79,9 +79,8 @@ function drop(delay = RECONNECT_DELAY): void {
 }
 
 /** Send one command and wait for its reply. Never throws. */
-export function send(type: CommandType, payload?: Record<string, unknown>): Promise<CommandResult> {
+export function send(type: CommandType, payload?: Record<string, unknown>, request_id: string = crypto.randomUUID()): Promise<CommandResult> {
   const ws = control;
-  const request_id = crypto.randomUUID();
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     return Promise.resolve({ request_id, ok: false, message: `没有连上${boardName()}` });
   }
@@ -92,15 +91,15 @@ export function send(type: CommandType, payload?: Record<string, unknown>): Prom
     }, REPLY_TIMEOUT);
     pending.set(request_id, (r) => {
       clearTimeout(timer);
-      resolve(r);
+      resolve({ ...r, request_id });
     });
     ws.send(JSON.stringify(payload === undefined ? { request_id, type } : { request_id, type, payload }));
   });
 }
 
 /** Send a command and show a toast when it fails. Returns the reply. */
-export async function run(type: CommandType, payload?: Record<string, unknown>): Promise<CommandResult> {
-  const r = await send(type, payload);
+export async function run(type: CommandType, payload?: Record<string, unknown>, request_id: string = crypto.randomUUID()): Promise<CommandResult> {
+  const r = await send(type, payload, request_id);
   if (!r.ok) useStore.getState().showToast(r.message || `${type} 失败（${r.error_code ?? "未知原因"}）`);
   return r;
 }

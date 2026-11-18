@@ -106,3 +106,10 @@
   line-height: 1;
   cursor: pointer;
 }
+
+:root {
+  --ai-card-bg: color-mix(in srgb, var(--accent) 5%, var(--card));
+  --ai-card-border: color-mix(in srgb, var(--accent) 24%, transparent);
+  --ai-card-icon: color-mix(in srgb, var(--accent) 12%, transparent);
+  --ai-card-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 7%, transparent);
+}

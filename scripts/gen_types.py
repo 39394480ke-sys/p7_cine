@@ -25,6 +25,7 @@ WEB = ROOT / "computer" / "web"
 OUT = WEB / "src" / "contracts.ts"
 
 MODELS = [
+    c.ArmProposal, c.ProposalPreview, c.ProposalClaim, c.ProposalReport, c.ProposalExecution,
     c.ChatContext, c.ChatSelection, c.ChatRequest, c.ChatMessage, c.ChatTurn, c.ChatHistory,
     c.LocalEvent, c.TrackFrame, c.TrackResult, c.Quat, c.Pose, c.CameraRef, c.CameraProfile, c.RobotConfig, c.Workspace,
     c.Command, c.CommandResult, c.CameraNamePayload, c.SaveKeyposePayload,

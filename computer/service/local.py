@@ -81,6 +81,7 @@ class LocalService:
         self._emit = emit
         self.conversation = None
         self.arm_lock = threading.Lock()
+        self.planned_trajectories = {}
         self.arm_cache: dict[str, ArmModel] = {}
         self.edit_lock = threading.RLock()
 
@@ -253,4 +254,9 @@ class LocalService:
             if key not in self.arm_cache:
                 self.arm_cache.clear()
                 self.arm_cache[key] = ArmModel(config)
-            return plan(project, config, camera, self.arm_cache[key])
+            result = plan(project, config, camera, self.arm_cache[key])
+            if result.trajectory is not None:
+                self.planned_trajectories[result.trajectory.id] = result.trajectory
+                if len(self.planned_trajectories) > 100:
+                    self.planned_trajectories.pop(next(iter(self.planned_trajectories)))
+            return result

@@ -1,11 +1,14 @@
 // Mac-local changes; this connection never talks to the controller board.
 import type { LocalEvent } from "../contracts";
-import { receiveDeletion, receiveProject, useCompose } from "./compose";
+import { commit, isDirty, openProject, save, receiveDeletion, receiveProject, useCompose } from "./compose";
 import { loadCache } from "./local";
 import { applyChat, loadChat, useChat } from "./chat";
+import { startProposals } from "./proposals";
 import { useStore } from "./store";
 
 export function startEvents(): () => void {
+  const stopProposals = startProposals();
+  let opening = Promise.resolve();
   let stopped = false;
   let socket: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,6 +34,17 @@ export function startEvents(): () => void {
     };
     socket.onmessage = message => {
       const event = JSON.parse(message.data) as LocalEvent;
+      if (event.kind === "open_project") {
+        if (event.target_client_id && event.target_client_id !== useStore.getState().clientId) return;
+        opening = opening.then(async () => {
+          if (!event.project || stopped) return;
+          if (useCompose.getState().dragStart) commit();
+          if (isDirty(useCompose.getState()) && !(await save())) return;
+          openProject(event.project);
+          useStore.getState().set({ tab: "compose" });
+        }).catch(() => useStore.getState().showToast("打开工程失败"));
+        return;
+      }
       if (event.chat) { applyChat(event.chat); return; }
       if (event.source === useStore.getState().clientId) return;
       if (event.kind === "project_saved" && event.project) receiveProject(event.project, event.source === "ai" ? event.turn_id ?? null : null);
@@ -41,5 +55,5 @@ export function startEvents(): () => void {
     socket.onerror = () => socket?.close();
   };
   connect();
-  return () => { stopped = true; clearTimeout(timer); socket?.close(); };
+  return () => { stopped = true; stopProposals(); clearTimeout(timer); socket?.close(); };
 }

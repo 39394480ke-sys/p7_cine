@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { activeTurn, clearChat, sendChat, stopChat, toggleChat, useChat } from "../logic/chat";
 import { useCompose } from "../logic/compose";
 import { useStore } from "../logic/store";
+import { ProposalCard } from "./ProposalCard";
 import { Menu } from "./Menu";
 import "../theme/chat.css";
 
@@ -80,7 +81,11 @@ export function AIChat() {
         <button className="ai-icon-button" type="button" title="关闭" aria-label="关闭 AI 助手" onClick={toggleChat}><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg></button>
       </header>
       <div ref={stream} className="ai-stream" role="log" aria-live="polite" aria-relevant="additions text">
-        {[...(history.messages ?? []), ...(pending ? [pending] : [])].map(message => <div key={message.id} className={`ai-message ai-${message.role}`}>
+        {[...(history.messages ?? []), ...(pending ? [pending] : []), ...(history.proposals ?? [])]
+          .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+          .map(message => "kind" in message
+            ? <div key={message.id} className="ai-message ai-assistant"><span className="ai-avatar"><AIStar /></span><ProposalCard proposal={message} /></div>
+            : <div key={message.id} className={`ai-message ai-${message.role}`}>
           <span className="ai-avatar" aria-label={message.role === "user" ? "用户" : "AI"}>
             {message.role === "assistant" ? <AIStar /> : <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><circle cx="10" cy="6" r="3" /><path d="M3 18v-2a7 7 0 0 1 14 0v2" /></svg>}
           </span>
