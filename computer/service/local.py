@@ -7,6 +7,7 @@ import threading
 import urllib.error
 import urllib.request
 from contextvars import ContextVar
+from contextlib import nullcontext
 from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,21 @@ def load_settings() -> Settings:
 event_origin = ContextVar("event_origin", default=("web", None))
 
 
+def project_write(fn):
+    @wraps(fn)
+    def call(self, project_id, *args, **kwargs):
+        source, turn_id = event_origin.get()
+        source = kwargs.get("source", source)
+        turn_id = kwargs.get("turn_id", turn_id)
+        guard = self.conversation.project_write(project_id, source, turn_id) if self.conversation else nullcontext()
+        try:
+            with guard:
+                return fn(self, project_id, *args, **kwargs)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return call
+
+
 def serialized(fn):
     @wraps(fn)
     def call(self, *args, **kwargs):
@@ -63,6 +79,7 @@ class LocalService:
     def __init__(self, emit):
         self.store = Store(DATA_DIR)
         self._emit = emit
+        self.conversation = None
         self.arm_lock = threading.Lock()
         self.arm_cache: dict[str, ArmModel] = {}
         self.edit_lock = threading.RLock()
@@ -71,6 +88,8 @@ class LocalService:
         source, turn_id = event_origin.get()
         if event.source in ("web", "sync"):
             event = event.model_copy(update={"source": source, "turn_id": turn_id})
+        if self.conversation and event.kind in ("project_saved", "project_deleted"):
+            self.conversation.record_project(event)
         self._emit(event)
 
     def pi_get(self, path: str):
@@ -145,6 +164,7 @@ class LocalService:
         return self.store.projects()
 
     @serialized
+    @project_write
     def put_project(self, project_id: str, project: Project, source: str = "web", turn_id: str | None = None) -> Project:
         """Save to the Mac cache only; "同步工程" takes it to the Pi (data doc, section 七)."""
         if project.id != project_id:
@@ -165,6 +185,12 @@ class LocalService:
         stamps = self.synced_stamps()
         return {"unsynced": [p.id for p in self.store.projects() if stamps.get(p.id) != p.updated_at.isoformat()]}
 
+    @project_write
+    def keep_synced(self, project_id: str, project: Project) -> Project:
+        kept = self.store.save_project(project)
+        self.emit(LocalEvent(kind="project_saved", project_id=project_id, project=kept, source="sync"))
+        return kept
+
     @serialized
     def sync_projects(self) -> dict:
         """Only on "同步工程": the later saved copy of each project wins on both sides; one that is
@@ -179,12 +205,10 @@ class LocalService:
                 kept = Project.model_validate(self.pi_send("PUT", f"/api/projects/{pid}", mine.model_dump(mode="json", by_alias=True)))
                 pushed += 1
                 if kept.updated_at != mine.updated_at:  # the Pi had a later one after all
-                    self.store.save_project(kept)
-                    self.emit(LocalEvent(kind="project_saved", project_id=kept.id, project=kept, source="sync"))
+                    self.keep_synced(kept.id, kept)
                     pulled += 1
             elif mine is None or theirs.updated_at > mine.updated_at:
-                kept = self.store.save_project(theirs)
-                self.emit(LocalEvent(kind="project_saved", project_id=kept.id, project=kept, source="sync"))
+                kept = self.keep_synced(theirs.id, theirs)
                 pulled += 1
             else:
                 kept = mine
@@ -195,6 +219,7 @@ class LocalService:
         return {"pushed": pushed, "pulled": pulled}
 
     @serialized
+    @project_write
     def delete_project(self, project_id: str, source: str = "web", turn_id: str | None = None) -> None:
         """Only while the Pi answers: delete there first, then here."""
         self.pi_send("DELETE", f"/api/projects/{project_id}")

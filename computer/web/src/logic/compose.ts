@@ -12,6 +12,7 @@
 import { create } from "zustand";
 import type { Edge, Node, PlanResult, Project, Target } from "../contracts";
 import { deleteProject, planProject, saveProject } from "./local";
+import { isProjectLocked, useChat } from "./chat";
 import { useStore } from "./store";
 
 const PLAN_DELAY = 150; // ms after the last change
@@ -54,6 +55,7 @@ const clone = (p: Project): Project => structuredClone(p);
 
 export function openProject(p: Project | null): void {
   externalEpoch++;
+  lastAITurn = null;
   put({ project: p ? clone(p) : null, savedJson: p ? JSON.stringify(p) : null, past: [], future: [], dragStart: null,
     selection: null, multi: [], rangeEnd: null, playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null,
     rev: get().rev + 1, planRev: -1 });
@@ -75,12 +77,14 @@ export async function newProject(): Promise<void> {
   await save();
 }
 
+let lastAITurn: string | null = null;
 let saving: Promise<boolean> | null = null;
 let externalEpoch = 0;
 let externalPlanRev = -1;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 export async function save(keepalive = false): Promise<boolean> {
+  if (isProjectLocked(get().project?.id)) return false;
   clearTimeout(saveTimer);
   if (saving) {
     if (!(await saving)) return false;
@@ -109,18 +113,19 @@ export async function save(keepalive = false): Promise<boolean> {
 export function startAutosave(): () => void {
   const changed = () => {
     clearTimeout(saveTimer);
-    if (isDirty(get()) && !get().dragStart) saveTimer = setTimeout(() => void save(), 1000);
+    if (isDirty(get()) && !get().dragStart && !isProjectLocked(get().project?.id)) saveTimer = setTimeout(() => void save(), 1000);
   };
   const unsub = useCompose.subscribe((s, prev) => {
     if (s.project !== prev.project || s.dragStart !== prev.dragStart || s.savedJson !== prev.savedJson) changed();
   });
+  const chat = useChat.subscribe((s, prev) => { if (s.history !== prev.history) changed(); });
   const tab = useStore.subscribe((s, prev) => {
     if (s.tab !== prev.tab && isDirty(get())) void save();
   });
   let flushed: Project | null = null;
   const flush = () => {
     const p = get().project;
-    if (!p || !isDirty(get()) || flushed === p) return;
+    if (!p || isProjectLocked(p.id) || !isDirty(get()) || flushed === p) return;
     flushed = p;
     // Unload cannot wait for an earlier request's promise to run its continuation.
     if (saving) void saveProject(p, true);
@@ -132,7 +137,7 @@ export function startAutosave(): () => void {
   document.addEventListener("visibilitychange", hidden);
   changed();
   return () => {
-    unsub(); tab(); clearTimeout(saveTimer);
+    unsub(); tab(); chat(); clearTimeout(saveTimer);
     removeEventListener("pagehide", flush);
     removeEventListener("beforeunload", flush);
     document.removeEventListener("visibilitychange", hidden);
@@ -140,18 +145,19 @@ export function startAutosave(): () => void {
 }
 
 /** One externally saved version is one undo step, retaining existing history and selection. */
-export function receiveProject(p: Project): void {
+export function receiveProject(p: Project, turnId: string | null = null): void {
   const s = get();
   if (s.project?.id !== p.id || JSON.stringify(s.project) === JSON.stringify(p)) return;
   externalEpoch++;
   clearTimeout(saveTimer);
   const exists = (sel: Sel) => sel.kind === "node" ? (p.nodes ?? []).some(n => n.id === sel.id) : (p.edges ?? []).some(e => e.id === sel.id);
   externalPlanRev = s.rev + 1;
-  put({ project: clone(p), savedJson: JSON.stringify(p), past: [...s.past, s.project].slice(-HISTORY),
+  put({ project: clone(p), savedJson: JSON.stringify(p), past: turnId && lastAITurn === turnId ? s.past : [...s.past, s.project].slice(-HISTORY),
     future: [], dragStart: null, rev: externalPlanRev,
     selection: s.selection && exists(s.selection) ? s.selection : null, multi: s.multi.filter(exists),
     rangeEnd: (p.edges ?? []).some(e => e.id === s.rangeEnd) ? s.rangeEnd : null,
     playing: 0, ghostQ: null, ghostKey: null });
+  lastAITurn = turnId;
   schedulePlan();
 }
 
@@ -169,6 +175,8 @@ export const isDirty = (s: Compose) => !!s.project && s.savedJson !== JSON.strin
 
 /** One undoable edit. `fn` changes a fresh copy of the project. */
 export function edit(fn: (p: Project) => void): void {
+  if (isProjectLocked(get().project?.id)) return;
+  lastAITurn = null;
   const cur = get().project;
   if (!cur) return;
   const next = clone(cur);
@@ -179,6 +187,8 @@ export function edit(fn: (p: Project) => void): void {
 
 /** Live change during a drag; `commit` makes the drag one undo step. */
 export function transient(fn: (p: Project) => void): void {
+  if (isProjectLocked(get().project?.id)) return;
+  lastAITurn = null;
   const cur = get().project;
   if (!cur) return;
   const next = clone(cur);
@@ -189,6 +199,8 @@ export function transient(fn: (p: Project) => void): void {
 }
 
 export function commit(): void {
+  if (isProjectLocked(get().project?.id)) return;
+  lastAITurn = null;
   const start = get().dragStart;
   if (!start) return;
   if (JSON.stringify(start) === JSON.stringify(get().project)) return put({ dragStart: null });
@@ -196,6 +208,8 @@ export function commit(): void {
 }
 
 export function undo(): void {
+  if (isProjectLocked(get().project?.id)) return;
+  lastAITurn = null;
   const { past, project, future } = get();
   if (!past.length || !project) return;
   put({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], dragStart: null, rev: get().rev + 1 });
@@ -203,6 +217,8 @@ export function undo(): void {
 }
 
 export function redo(): void {
+  if (isProjectLocked(get().project?.id)) return;
+  lastAITurn = null;
   const { past, project, future } = get();
   if (!future.length || !project) return;
   put({ project: future[0], past: [...past, project], future: future.slice(1), dragStart: null, rev: get().rev + 1 });
@@ -455,7 +471,7 @@ async function runPlan(): Promise<void> {
   // the plan and what it writes back go in together, as one update
   const next = writeBack(get().project!, r);
   const planRev = next ? rev + 1 : rev;
-  put({ plan: r, planRev, rev: planRev, planning: false, ...(next ? { project: next, ...(externalPlanRev === rev ? { savedJson: JSON.stringify(next) } : {}) } : {}) });
+  put({ plan: r, planRev, rev: planRev, planning: false, ...(next ? { project: next, ...((externalPlanRev === rev || isProjectLocked(get().project?.id)) ? { savedJson: JSON.stringify(next) } : {}) } : {}) });
 }
 
 /** The project with lengthened durations and recomputed node q/pose, or null when nothing changes. */

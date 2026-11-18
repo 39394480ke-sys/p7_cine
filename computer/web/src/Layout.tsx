@@ -1,5 +1,6 @@
 // Where each panel sits. Panels are self-contained; move them here to change the layout.
 
+import { AIChat } from "./ui/AIChat";
 import { Lower } from "./ui/Lower";
 import { Monitor } from "./ui/Monitor";
 import { Overlays } from "./ui/Overlays";
@@ -20,6 +21,7 @@ export function Layout() {
       <Splitter height={upper} onChange={setUpper} />
       <Lower />
       <Overlays />
+      <AIChat />
     </div>
   );
 }

@@ -23,7 +23,7 @@
 
 一步一步开发，每个阶段由用户验收通过后才进入下一阶段。**只做当前阶段的内容，不提前写后面阶段的代码。**
 
-- AI 接口第 1 步（编排工具 + 自动保存）：2026-11-18 用户验收通过
+- AI 接口：第 1 步 2026-11-18 验收通过；第 2 步（对话框 + 中转）2026-11-18 验收通过
 - 已完成：阶段 0（准备）、阶段 1（骨架、数据格式、运动学）、阶段 2（树莓派仿真闭环）、阶段 3（最小网页 + 三维预览 + 遥控）、阶段 5（编排 + 跑轨迹，2026-11-10 验收）
 - 阶段 4（上真机）：4a–4d 已验收；4e 代码已提交，无相机测量已通过，装相机校准还没验收（还没有相机）
 - 阶段 6（网页画布 + 时间轴 + 工程库）：2026-11-10 在真机上验收（无相机）——在网页上编镜头、和树莓派同步工程、下发、移到起点、播放都正常。代码：6a 编排页、6c 编排时的碰撞检查（用仿真模型里的高保真碰撞网格）、6b 工程库和同步工程。只差装上相机从头到尾真拍一条镜头，等有相机后和 4e 一起做
@@ -100,6 +100,7 @@ scripts/make_app.sh                # 生成 ~/Applications/reBot_cine.app（双�
 cd computer/web && npm install && npm run build && cd ../..   # 第一次，或改了网页代码后
 python -m computer.service         # Mac 本地服务，打开 http://localhost:8001（Ctrl-C 停止）
 claude mcp add --transport http rebot-cine http://localhost:8001/mcp
+# Claude Code 当中转时，在会话里说「循环：wait_for_message → 处理 → reply」
 python scripts/gen_types.py        # 改了 shared/contracts 后重新生成网页类型
 cd computer/web && npm run dev     # 开发时热更新，http://localhost:5173
 ```
@@ -107,3 +108,5 @@ cd computer/web && npm run dev     # 开发时热更新，http://localhost:5173
 网页代码结构：`src/theme/tokens.css` 是全部设计变量；`src/Layout.tsx` 拼装各块界面（`src/ui/`）；连接、按钮能不能点、摇杆换算和手柄这些逻辑在 `src/logic/`，不写在界面组件里。`src/contracts.ts` 是生成的，不手改。
 
 Mac 服务同时提供 `/mcp`（AI 编排工具，streamable HTTP）和 `/ws/events`（`shared/contracts/events.py` 的 LocalEvent 变更通知）。AI 工具不发送运动命令；工程编辑自动保存，网页保留撤销历史。
+
+AI 对话和轮次由 `computer/ai/conversation.py` 管理，数据约定在 `shared/contracts/chat.py`；`data/computer/ai_chat.json` 是所有网页共用的对话记录。`/api/ai/` 提供读取、发消息、停止、清空接口；LocalEvent 增加对话和轮次通知。同一轮改动一次撤销，等待及处理中锁定上下文工程和本轮改过的工程。

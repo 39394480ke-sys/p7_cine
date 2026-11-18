@@ -1,5 +1,6 @@
 // Lower half: project execution controls, then "找机位" or "编排".
 
+import { isProjectLocked, useChat } from "../logic/chat";
 import { useState } from "react";
 import { TeleopArea } from "./Teleop";
 import { useGates } from "./useGates";
@@ -144,6 +145,8 @@ function KeyPoses({ heading = true }: { heading?: boolean }) {
 
 export function Lower() {
   useAutosave();
+  const projectId = useCompose(s => s.project?.id);
+  const locked = useChat(() => isProjectLocked(projectId));
   const tab = useStore((s) => s.tab);
   const state = useStore((s) => s.status?.state);
   const executing = state === "RUNNING" || state === "PAUSED";
@@ -152,9 +155,12 @@ export function Lower() {
       {tab === "compose" ? <ProjectBar execution={<ExecBar />} /> : executing && (
         <div className="find-execution"><ExecBar compact /></div>
       )}
-      <div style={{ flex: 1, minHeight: 0, overflow: tab === "find" ? "auto" : "hidden", display: "flex", flexWrap: tab === "find" ? "wrap" : "nowrap", gap: 12, padding: 12 }}>
-        {tab === "find" ? <TeleopArea /> : <ComposeArea />}
-        <Inspector keyposes={<KeyPoses heading={tab === "find"} />} />
+      <div style={{ position: "relative", flex: 1, minHeight: 0, overflow: tab === "find" ? "auto" : "hidden", display: "flex", flexWrap: tab === "find" ? "wrap" : "nowrap", gap: 12, padding: 12 }}>
+        <div inert={tab === "compose" && locked} style={{ display: "contents" }}>
+          {tab === "find" ? <TeleopArea /> : <ComposeArea />}
+          <Inspector keyposes={<KeyPoses heading={tab === "find"} />} />
+        </div>
+        {tab === "compose" && locked && <div title="AI 正在修改" aria-label="AI 正在修改" style={{ position: "absolute", inset: 0, zIndex: 25, cursor: "not-allowed" }} />}
       </div>
     </div>
   );

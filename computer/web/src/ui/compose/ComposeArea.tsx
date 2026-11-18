@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   edit, exportProject, importProject, isDirty, newProject, redo, removeSelected, save, saveAs, startAutosave, undo, useCompose,
 } from "../../logic/compose";
+import { isProjectLocked, useChat } from "../../logic/chat";
 import { startEvents } from "../../logic/events";
 import { syncProjects } from "../../logic/local";
 import { useStore } from "../../logic/store";
@@ -44,6 +45,7 @@ export function useAutosave() {
 
 export function ProjectBar({ execution }: { execution: ReactNode }) {
   const project = useCompose((s) => s.project);
+  const locked = useChat(() => isProjectLocked(project?.id));
   const canUndo = useCompose((s) => s.past.length > 0);
   const canRedo = useCompose((s) => s.future.length > 0);
   const cameras = useStore((s) => s.cameras);
@@ -76,7 +78,7 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
         }} />
         {project && (
           <>
-            <input className="txt" aria-label="工程名" value={name} style={{ height: 30, width: 260 }}
+            <input className="txt" aria-label="工程名" disabled={locked} title={locked ? "AI 正在修改" : undefined} value={name} style={{ height: 30, width: 260 }}
               onChange={(e) => setName(e.target.value)}
               onBlur={() => name.trim() && name !== project.name && edit((d) => { d.name = name.trim(); })}
               onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
@@ -105,7 +107,7 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
         {project && (
           <>
             <span className="lbl">相机</span>
-            <select aria-label="工程用的相机" value={camName}
+            <select aria-label="工程用的相机" disabled={locked} title={locked ? "AI 正在修改" : undefined} value={camName}
               onChange={(e) => {
                 const c = cameras.find((x) => x.name === e.target.value);
                 if (c) edit((d) => { d.camera = { name: c.name, version: c.version }; });
@@ -118,12 +120,12 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
       </div>
       {project && (
         <div className="project-save-controls">
-          <button className="btn sm ghost" type="button" disabled={!canUndo} aria-label="撤销" title="撤销 ⌘Z" onClick={undo}>
+          <button className="btn sm ghost" type="button" disabled={locked || !canUndo} aria-label="撤销" title="撤销 ⌘Z" onClick={undo}>
             <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M6 2 2 6l4 4M2 6h7a4 4 0 0 1 0 8" />
             </svg>
           </button>
-          <button className="btn sm ghost" type="button" disabled={!canRedo} aria-label="重做" title="重做 ⇧⌘Z" onClick={redo}>
+          <button className="btn sm ghost" type="button" disabled={locked || !canRedo} aria-label="重做" title="重做 ⇧⌘Z" onClick={redo}>
             <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M6 2 2 6l4 4M2 6h7a4 4 0 0 1 0 8" transform="translate(16 0) scale(-1 1)" />
             </svg>

@@ -1,5 +1,6 @@
 // Top status bar and the fault banner under it.
 
+import { AIButton } from "./AIChat";
 import { useGates } from "./useGates";
 import { STATE_TEXT, cameraLabel, isCalibrated } from "../logic/gating";
 import { run } from "../logic/link";
@@ -110,6 +111,7 @@ export function StatusBar() {
       </div>
       <div className="seg status-mode" aria-label="模式切换">
         <button className={tab === "find" ? "on" : ""} type="button" onClick={() => set({ tab: "find" })}>找机位</button>
+        <AIButton />
         <button className={tab === "compose" ? "on" : ""} type="button"
           onClick={() => set({ tab: "compose", screenHeld: null, source: null })}>编排</button>
       </div>

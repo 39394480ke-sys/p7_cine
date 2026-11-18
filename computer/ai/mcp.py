@@ -2,6 +2,7 @@
 import asyncio
 from functools import wraps
 import re
+import threading
 
 from pydantic import ValidationError
 
@@ -9,10 +10,13 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .tools import AITools
+from .conversation import relay_client
 
 
 class ChineseMCPServer(MCPServer):
     async def call_tool(self, name, arguments, context=None):
+        actor = (context.headers or {}).get("mcp-session-id") if context is not None else None
+        token = relay_client.set(actor)
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as exc:
@@ -25,6 +29,8 @@ class ChineseMCPServer(MCPServer):
             if not re.search(r"[\u4e00-\u9fff]", message):
                 message = f"无法调用工具「{name}」，请检查工具名和参数"
             raise ToolError(message) from exc
+        finally:
+            relay_client.reset(token)
 
 
 def create_mcp(service):
@@ -32,7 +38,9 @@ def create_mcp(service):
         "工程是一条单链，不分叉、不成环。工程、节点、目标点和关键姿态用 id 或名字指定；"
         "连线用 id 或起点名>终点名。重名请用 id。位置用米，角度用弧度，时间用秒。"
         "改动自动保存并实时显示在网页，可 Ctrl-Z 撤销。改完建议运行 plan_project。"
-        "只读取机械臂状态和编辑工程，没有运动控制工具。"))
+        "只读取机械臂状态和编辑工程，没有运动控制工具。"
+        "中转循环：先 wait_for_message，处理消息（可调用编排工具），再 reply，然后再次 wait_for_message。"
+        "同一轮的工程改动可一次撤销；用户停止后不要继续编辑，重新等待消息。"))
     api = AITools(service)
 
     def wrap(fn):
@@ -50,4 +58,27 @@ def create_mcp(service):
         fn = getattr(api, name)
         if not name.startswith('_') and callable(fn):
             server.add_tool(wrap(fn), name=name, description=fn.__doc__)
+    chat = service.conversation
+    if chat is not None:
+        @server.tool()
+        async def wait_for_message(timeout: float = 600) -> dict:
+            """中转循环第一步：等待并领取网页用户消息，timeout 单位秒，默认 600 秒。已有待处理消息立即返回，超时返回「没有新消息」。取得后调用编排工具处理，再 reply，之后再次 wait_for_message。"""
+            cancel = threading.Event()
+            try:
+                return await asyncio.to_thread(chat.wait_for_message, timeout, cancel)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+            finally:
+                cancel.set()
+                with chat.condition:
+                    chat.condition.notify_all()
+
+        @server.tool()
+        async def reply(text: str) -> dict:
+            """中转循环最后一步：把 text 回复到网页并结束当前轮次；没有进行中的轮次或已停止时报错。回复后再次 wait_for_message 等下一条消息。"""
+            try:
+                return (await asyncio.to_thread(chat.reply, text)).model_dump(mode="json")
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+
     return server

@@ -18,7 +18,8 @@ def tool(fn):
     @wraps(fn)
     def call(self, *args, **kwargs):
         with self.service.edit_lock:
-            self.turn_id = str(uuid4())
+            chat = self.service.conversation
+            self.turn_id = (chat.current_turn_id() if chat else None) or str(uuid4())
             token = event_origin.set(("ai", self.turn_id))
             try:
                 return fn(self, *args, **kwargs)

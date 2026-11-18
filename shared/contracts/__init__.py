@@ -22,3 +22,5 @@ from .trajectory import Section, Trajectory
 from .tracking import TrackFrame, TrackResult
 
 from .events import LocalEvent
+
+from .chat import ChatContext, ChatSelection, ChatRequest, ChatMessage, ChatTurn, ChatHistory

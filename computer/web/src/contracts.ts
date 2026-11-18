@@ -60,6 +60,12 @@ export interface Contracts {
   CameraNamePayload?: CameraNamePayload;
   CameraProfile?: CameraProfile;
   CameraRef?: CameraRef;
+  ChatContext?: ChatContext;
+  ChatHistory?: ChatHistory;
+  ChatMessage?: ChatMessage;
+  ChatRequest?: ChatRequest;
+  ChatSelection?: ChatSelection;
+  ChatTurn?: ChatTurn;
   Command?: Command;
   CommandResult?: CommandResult;
   CommandType?: CommandType;
@@ -151,6 +157,38 @@ export interface CameraRef {
   name: string;
   version: number;
 }
+export interface ChatContext {
+  page: "find" | "compose";
+  project_id?: string | null;
+  project_name?: string | null;
+  selection?: ChatSelection[];
+}
+export interface ChatSelection {
+  kind: "node" | "edge";
+  id: string;
+  name?: string | null;
+}
+export interface ChatHistory {
+  messages?: ChatMessage[];
+  turn?: ChatTurn | null;
+}
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  created_at: string;
+  turn_id: string;
+  context?: ChatContext | null;
+}
+export interface ChatTurn {
+  turn_id: string;
+  state: "waiting" | "processing" | "replied" | "stopped";
+  project_ids?: string[];
+}
+export interface ChatRequest {
+  text: string;
+  context: ChatContext;
+}
 export interface Command {
   request_id: string;
   type: CommandType;
@@ -210,11 +248,12 @@ export interface KeyPose {
   camera: CameraRef;
 }
 export interface LocalEvent {
-  kind: "project_saved" | "project_deleted" | "cache_changed";
+  kind: "project_saved" | "project_deleted" | "cache_changed" | "chat_message" | "turn_changed" | "chat_cleared";
   project_id?: string | null;
   project?: Project | null;
   source: string;
   turn_id?: string | null;
+  chat?: ChatHistory | null;
 }
 export interface Project {
   schema_version?: 1;

@@ -2,6 +2,7 @@
 import type { LocalEvent } from "../contracts";
 import { receiveDeletion, receiveProject, useCompose } from "./compose";
 import { loadCache } from "./local";
+import { applyChat, loadChat, useChat } from "./chat";
 import { useStore } from "./store";
 
 export function startEvents(): () => void {
@@ -12,20 +13,27 @@ export function startEvents(): () => void {
   const connect = () => {
     socket = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws/events`);
     socket.onopen = () => {
-      // Recover changes missed during a disconnection, without clearing undo history.
-      if (connected) void loadCache().then(() => {
+      const reconnect = connected;
+      connected = true;
+      // Recover round identity before replaying a missed project version.
+      void loadChat().then(async () => {
+        if (!reconnect || stopped) return;
+        await loadCache();
         const current = useCompose.getState().project;
         if (!current) return;
         const latest = useStore.getState().projects.find(p => p.id === current.id);
         if (!latest) receiveDeletion(current.id);
-        else if (Date.parse(latest.updated_at) > Date.parse(current.updated_at)) receiveProject(latest);
+        else if (Date.parse(latest.updated_at) > Date.parse(current.updated_at)) {
+          const turn = useChat.getState().history.turn;
+          receiveProject(latest, (turn?.project_ids ?? []).includes(latest.id) ? turn!.turn_id : null);
+        }
       }).catch(() => {});
-      connected = true;
     };
     socket.onmessage = message => {
       const event = JSON.parse(message.data) as LocalEvent;
+      if (event.chat) { applyChat(event.chat); return; }
       if (event.source === useStore.getState().clientId) return;
-      if (event.kind === "project_saved" && event.project) receiveProject(event.project);
+      if (event.kind === "project_saved" && event.project) receiveProject(event.project, event.source === "ai" ? event.turn_id ?? null : null);
       if (event.kind === "project_deleted" && event.project_id) receiveDeletion(event.project_id);
       void loadCache().catch(() => useStore.getState().showToast("本地缓存刷新失败"));
     };

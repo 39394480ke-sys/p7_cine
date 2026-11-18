@@ -11,7 +11,8 @@
 - POST /api/projects/sync, GET /api/projects/sync_state, DELETE /api/projects/{id}   project sync with the Pi
 - PUT / DELETE /api/keyposes/{id}   rename or delete a key pose on the Pi, then sync
 - /mcp                 AI 编排工具（streamable HTTP，只读状态，不发运动命令）
-- /ws/events           工程保存、删除、缓存同步事件
+- /ws/events           工程保存、删除、缓存同步、对话与轮次事件
+- /api/ai/…            共享对话记录、发消息、停止和清空
 - POST /api/plan       Project → PlanResult (shared/planner), with the cached config and camera
 
 The local service never moves the arm: commands, teleop and status go straight between the
@@ -24,15 +25,16 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import HTTPException, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from computer.ai.mcp import create_mcp
+from computer.ai.conversation import Conversation
 from computer.service.events import EventHub
-from computer.service.local import LocalService, ROBOT_DIR, WEB_DIST, Settings, load_settings, event_origin
+from computer.service.local import LocalService, DATA_DIR, ROBOT_DIR, WEB_DIST, Settings, load_settings, event_origin
 from computer.tracking import TrackingSession, models
-from shared.contracts import TrackFrame, Project
+from shared.contracts import TrackFrame, Project, ChatRequest, ChatHistory
 
 log = logging.getLogger("computer")
 
@@ -40,6 +42,8 @@ log = logging.getLogger("computer")
 def create_app() -> FastAPI:
     events = EventHub()
     service = LocalService(events.emit)
+    chat = Conversation(DATA_DIR / "ai_chat.json", events.emit, service.store)
+    service.conversation = chat
     mcp = create_mcp(service)
     mcp_app = mcp.streamable_http_app()
     active_track: tuple[WebSocket, TrackingSession] | None = None
@@ -53,6 +57,7 @@ def create_app() -> FastAPI:
             async with mcp.session_manager.run():
                 yield
         finally:
+            chat.close()
             if active_track is not None:
                 socket, session = active_track
                 with suppress(RuntimeError):
@@ -159,6 +164,25 @@ def create_app() -> FastAPI:
 
 
     app.post("/api/plan")(service.post_plan)
+
+    @app.get("/api/ai/chat")
+    def get_chat() -> ChatHistory:
+        return chat.snapshot()
+
+    @app.post("/api/ai/messages")
+    def send_message(message: ChatRequest) -> ChatHistory:
+        try:
+            return chat.send(message)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/ai/stop")
+    def stop_chat() -> ChatHistory:
+        return chat.stop()
+
+    @app.delete("/api/ai/chat")
+    def clear_chat() -> ChatHistory:
+        return chat.clear()
 
     app.router.routes.extend(mcp_app.routes)
 
