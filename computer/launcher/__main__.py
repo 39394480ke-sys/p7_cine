@@ -104,12 +104,12 @@ class Application:
         if not self.closing.is_set():
             self.panel.evaluate_js(f'window.{method}({json.dumps(value, ensure_ascii=False)})')
 
-    def ask(self, title, message, choices, text=None):
+    def ask(self, title, message, choices, text=None, danger=False):
         """With text: the dialog has an input starting with it, and the first choice answers
-        with what was typed."""
+        with what was typed. danger: the first choice is drawn as destructive."""
         self.answer = None
         self.answered.clear()
-        self.emit('ask', dict(title=title, message=message, choices=choices, text=text))
+        self.emit('ask', dict(title=title, message=message, choices=choices, text=text, danger=danger))
         while not self.answered.wait(.1):
             if self.closing.is_set():
                 return None
@@ -131,14 +131,11 @@ class Application:
         mismatch = bool(status and status['code_rev'] != rev)
         state = status['state'] if status else '—'
         self.emit('render', dict(
-            board=self.backend.board,
-            connection=f"{'连不上' if kind == 'offline' else '已连接'} {self.backend.host}",
-            service=('仿真' if status['is_sim'] else '真机') if status else
-                    dict(stopped='未在运行', offline='未知', unresponsive='在运行，接口无回应')[kind],
-            state=STATE_NAMES.get(state, state), fault=state == 'FAULT',
-            warning=kind != 'running' or mismatch,
-            note=f'服务接口无回应，拒绝启停。请检查{self.backend.board_name}日志。' if kind == 'unresponsive' else
-                 f'{self.backend.board_name}运行代码与 Mac 不一致，可同步代码并重启。' if mismatch else ''))
+            board=self.backend.board, host=self.backend.host, kind=kind,
+            mode=('sim' if status['is_sim'] else 'real') if status else None,
+            state=status['state'] if status else None,
+            state_name=STATE_NAMES.get(state, state) if status else None,
+            mismatch=mismatch))
         return kind, status, mismatch
 
     def mode(self):
@@ -211,7 +208,9 @@ class Application:
         if name in {'real', 'sim'}:
             self.backend.start(name)
         elif name == 'stop':
-            self.backend.stop()
+            if self.ask('停止服务', f'停止 {self.backend.board_name} 上的服务？停了之后网页连不上机械臂。',
+                        [[True, '停止'], [None, '取消']], danger=True):
+                self.backend.stop()
             return
         elif name == 'sync':
             mode = ('sim' if status['is_sim'] else 'real') if status else self.mode()
