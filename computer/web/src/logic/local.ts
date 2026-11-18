@@ -41,7 +41,7 @@ export async function sync(force = false): Promise<boolean> {
   syncing = true;
   lastTry = now;
   try {
-    const r = await fetch("/api/sync", { method: "POST" });
+    const r = await fetch("/api/sync", { method: "POST", headers: { "X-Client-Id": useStore.getState().clientId } });
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
       useStore.getState().showToast(`同步失败：${body.detail ?? r.status}`);
@@ -71,7 +71,7 @@ async function write(method: "PUT" | "DELETE", path: string, body?: unknown): Pr
   try {
     const r = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Client-Id": useStore.getState().clientId },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!r.ok) {
@@ -111,10 +111,10 @@ export async function planProject(project: Project): Promise<PlanResult | null> 
 }
 
 /** Save a project to the Mac cache (offline too); returns it with the new updated_at. */
-export async function saveProject(project: Project): Promise<Project | null> {
+export async function saveProject(project: Project, keepalive = false): Promise<Project | null> {
   try {
     const r = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(project),
+      method: "PUT", keepalive, headers: { "Content-Type": "application/json", "X-Client-Id": useStore.getState().clientId }, body: JSON.stringify(project),
     });
     if (!r.ok) {
       const b = await r.json().catch(() => ({}));
@@ -123,6 +123,8 @@ export async function saveProject(project: Project): Promise<Project | null> {
     }
     const saved = (await r.json()) as Project;
     const st = useStore.getState();
+    const newer = st.projects.find((x) => x.id === saved.id && Date.parse(x.updated_at) > Date.parse(saved.updated_at));
+    if (newer) return saved; // an event already supplied a later version
     st.set({ projects: [...st.projects.filter((x) => x.id !== saved.id), saved],
       unsynced: [...st.unsynced.filter((x) => x !== saved.id), saved.id] });
     return saved;
@@ -135,7 +137,7 @@ export async function saveProject(project: Project): Promise<Project | null> {
 /** "同步工程": the later saved copy of each project wins on both sides (needs the Pi). */
 export async function syncProjects(): Promise<boolean> {
   try {
-    const r = await fetch("/api/projects/sync", { method: "POST" });
+    const r = await fetch("/api/projects/sync", { method: "POST", headers: { "X-Client-Id": useStore.getState().clientId } });
     const b = await r.json().catch(() => ({}));
     if (!r.ok) {
       useStore.getState().showToast(`同步工程失败：${typeof b.detail === "string" ? b.detail : r.status}`);

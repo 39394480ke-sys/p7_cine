@@ -10,6 +10,8 @@
 - PUT /api/projects/{id}   save a project to the Mac cache, offline too (stage 6)
 - POST /api/projects/sync, GET /api/projects/sync_state, DELETE /api/projects/{id}   project sync with the Pi
 - PUT / DELETE /api/keyposes/{id}   rename or delete a key pose on the Pi, then sync
+- /mcp                 AI 编排工具（streamable HTTP，只读状态，不发运动命令）
+- /ws/events           工程保存、删除、缓存同步事件
 - POST /api/plan       Project → PlanResult (shared/planner), with the cached config and camera
 
 The local service never moves the arm: commands, teleop and status go straight between the
@@ -19,55 +21,27 @@ web page and the Pi. It syncs only when the web page asks, once, with a 2 s time
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import threading
-import urllib.error
-import urllib.request
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, TypeAdapter
 
+from computer.ai.mcp import create_mcp
+from computer.service.events import EventHub
+from computer.service.local import LocalService, ROBOT_DIR, WEB_DIST, Settings, load_settings, event_origin
 from computer.tracking import TrackingSession, models
-from shared.contracts import TrackFrame, CameraProfile, KeyPose, PlanResult, Project, RobotConfig
-from shared.library import Store
-from shared.planner import plan
-from shared.validation import ArmModel
-
-ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT / "data" / "computer"
-ROBOT_DIR = ROOT / "shared" / "robot"
-WEB_DIST = ROOT / "computer" / "web" / "dist"
-SETTINGS = DATA_DIR / "settings.json"
-SYNCED = DATA_DIR / "projects_synced.json"  # project id → its updated_at at the last project sync
-BOARD_NAMES = {"rdk": "RDK", "pi": "树莓派"}
-PI_TIMEOUT = 2.0  # s, one request to the Pi; no retries here
+from shared.contracts import TrackFrame, Project
 
 log = logging.getLogger("computer")
 
 
-class Settings(BaseModel):
-    pi_host: str = "192.168.127.10"  # RDK X5; scripts/use_board.sh rewrites the file when switching
-    pi_port: int = 8000
-    board: Literal["rdk", "pi"] = "rdk"  # main controller board, named in the page text
-
-
-def load_settings() -> Settings:
-    """Created with the defaults on first run; edit the file to point at another Pi."""
-    if not SETTINGS.exists():
-        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-        SETTINGS.write_text(Settings().model_dump_json(indent=2) + "\n", encoding="utf-8")
-    return Settings.model_validate_json(SETTINGS.read_text(encoding="utf-8"))
-
-
 def create_app() -> FastAPI:
-    store = Store(DATA_DIR)
+    events = EventHub()
+    service = LocalService(events.emit)
+    mcp = create_mcp(service)
+    mcp_app = mcp.streamable_http_app()
     active_track: tuple[WebSocket, TrackingSession] | None = None
     track_lock = asyncio.Lock()
 
@@ -75,7 +49,9 @@ def create_app() -> FastAPI:
     async def lifespan(app):
         models.start()
         try:
-            yield
+            events.loop = asyncio.get_running_loop()
+            async with mcp.session_manager.run():
+                yield
         finally:
             if active_track is not None:
                 socket, session = active_track
@@ -136,172 +112,59 @@ def create_app() -> FastAPI:
     async def no_stale_page(request: Request, call_next):
         """The browser must recheck the page itself after every build, or it keeps an old copy that
         points at the old script. Built scripts have the content hash in their name and may be cached."""
-        response = await call_next(request)
+        token = event_origin.set((request.headers.get("X-Client-Id", "web"), None))
+        try:
+            response = await call_next(request)
+        finally:
+            event_origin.reset(token)
         if not request.url.path.startswith("/assets/"):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
-    def pi_get(path: str):
-        s = load_settings()
-        url = f"http://{s.pi_host}:{s.pi_port}{path}"
-        try:
-            with urllib.request.urlopen(url, timeout=PI_TIMEOUT) as r:
-                return json.loads(r.read())
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise HTTPException(502, f"连不上{BOARD_NAMES[s.board]} {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
-
-    def pi_send(method: str, path: str, body: dict | None = None):
-        """One write request to the Pi; its HTTP errors come back to the page unchanged."""
-        s = load_settings()
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(f"http://{s.pi_host}:{s.pi_port}{path}", data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=PI_TIMEOUT) as r:
-                text = r.read()
-                return json.loads(text) if text else None
-        except urllib.error.HTTPError as e:
-            detail = json.loads(e.read() or b"{}").get("detail", str(e))
-            raise HTTPException(e.code, detail)
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise HTTPException(502, f"连不上{BOARD_NAMES[s.board]} {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
 
     @app.get("/api/settings")
     def get_settings() -> Settings:
         return load_settings()
 
-    @app.post("/api/sync")
-    def sync() -> dict:
-        """Replace the cache with the Pi's robot config, camera library and key poses."""
-        config = RobotConfig.model_validate(pi_get("/api/robot_config"))
-        cameras = TypeAdapter(list[CameraProfile]).validate_python(pi_get("/api/cameras"))
-        keyposes = TypeAdapter(list[KeyPose]).validate_python(pi_get("/api/keyposes"))
-        store.save_robot_config(config, bump=False)
-        for cam in cameras:
-            store.save_camera(cam, bump=False)
-        names = {cam.name for cam in cameras}
-        for path in (DATA_DIR / "cameras").glob("*.json"):
-            if path.stem not in names:
-                path.unlink()
-        ids = {kp.id for kp in keyposes}
-        for kp in keyposes:
-            store.save_keypose(kp)
-        for kp in store.keyposes():
-            if kp.id not in ids:
-                store.delete_keypose(kp.id)
-        log.info("已同步：配置 v%d，相机 %d 个，关键姿态 %d 个", config.version, len(cameras), len(keyposes))
-        return {"robot_config_version": config.version, "cameras": len(cameras), "keyposes": len(keyposes)}
+    app.post("/api/sync")(service.sync)
 
-    @app.get("/api/robot_config")
-    def get_robot_config() -> RobotConfig:
-        return store.robot_config()
+    app.get("/api/robot_config")(service.get_robot_config)
 
-    @app.get("/api/cameras")
-    def get_cameras() -> list[CameraProfile]:
-        return store.cameras()
+    app.get("/api/cameras")(service.get_cameras)
 
-    @app.put("/api/cameras/{name}")
-    def put_camera(name: str, profile: CameraProfile) -> CameraProfile:
-        saved = CameraProfile.model_validate(pi_send("PUT", f"/api/cameras/{name}", profile.model_dump(mode="json")))
-        sync()
-        return saved
+    app.put("/api/cameras/{name}")(service.put_camera)
 
-    @app.delete("/api/cameras/{name}")
-    def delete_camera(name: str) -> None:
-        pi_send("DELETE", f"/api/cameras/{name}")
-        sync()
+    app.delete("/api/cameras/{name}")(service.delete_camera)
 
-    @app.get("/api/keyposes")
-    def get_keyposes() -> list[KeyPose]:
-        return store.keyposes()
+    app.get("/api/keyposes")(service.get_keyposes)
 
-    @app.get("/api/projects")
-    def get_projects() -> list[Project]:
-        return store.projects()
+    app.get("/api/projects")(service.get_projects)
 
     @app.put("/api/projects/{project_id}")
     def put_project(project_id: str, project: Project) -> Project:
-        """Save to the Mac cache only; "同步工程" takes it to the Pi (data doc, section 七)."""
-        if project.id != project_id:
-            raise HTTPException(400, "工程 id 和地址里的不一致")
-        return store.save_project(project.model_copy(update={
-            "updated_at": datetime.now(timezone.utc), "robot_config_version": store.robot_config().version}))
+        return service.put_project(project_id, project)
 
-    def synced_stamps() -> dict[str, str]:
-        return json.loads(SYNCED.read_text(encoding="utf-8")) if SYNCED.exists() else {}
 
-    def write_stamps(stamps: dict[str, str]) -> None:
-        SYNCED.write_text(json.dumps(stamps, indent=1) + "\n", encoding="utf-8")
+    app.get("/api/projects/sync_state")(service.project_sync_state)
 
-    @app.get("/api/projects/sync_state")
-    def project_sync_state() -> dict:
-        """Ids of the cached projects changed since the last project sync (or never synced)."""
-        stamps = synced_stamps()
-        return {"unsynced": [p.id for p in store.projects() if stamps.get(p.id) != p.updated_at.isoformat()]}
-
-    @app.post("/api/projects/sync")
-    def sync_projects() -> dict:
-        """Only on "同步工程": the later saved copy of each project wins on both sides; one that is
-        only on one side is copied to the other. Nothing is backed up."""
-        remote = {p.id: p for p in TypeAdapter(list[Project]).validate_python(pi_get("/api/projects"))}
-        local = {p.id: p for p in store.projects()}
-        pushed = pulled = 0
-        stamps: dict[str, str] = {}
-        for pid in remote.keys() | local.keys():
-            mine, theirs = local.get(pid), remote.get(pid)
-            if theirs is None or (mine is not None and mine.updated_at > theirs.updated_at):
-                kept = Project.model_validate(pi_send("PUT", f"/api/projects/{pid}", mine.model_dump(mode="json", by_alias=True)))
-                pushed += 1
-                if kept.updated_at != mine.updated_at:  # the Pi had a later one after all
-                    store.save_project(kept)
-                    pulled += 1
-            elif mine is None or theirs.updated_at > mine.updated_at:
-                kept = store.save_project(theirs)
-                pulled += 1
-            else:
-                kept = mine
-            stamps[pid] = kept.updated_at.isoformat()
-        write_stamps(stamps)
-        log.info("工程已同步：推送 %d 个，拉回 %d 个", pushed, pulled)
-        return {"pushed": pushed, "pulled": pulled}
+    app.post("/api/projects/sync")(service.sync_projects)
 
     @app.delete("/api/projects/{project_id}")
     def delete_project(project_id: str) -> None:
-        """Only while the Pi answers: delete there first, then here."""
-        pi_send("DELETE", f"/api/projects/{project_id}")
-        store.delete_project(project_id)
-        stamps = synced_stamps()
-        if stamps.pop(project_id, None) is not None:
-            write_stamps(stamps)
+        service.delete_project(project_id)
 
-    @app.put("/api/keyposes/{keypose_id}")
-    def put_keypose(keypose_id: str, keypose: KeyPose) -> KeyPose:
-        """Rename: the Pi keeps the key pose library; the cache follows by a sync."""
-        saved = KeyPose.model_validate(pi_send("PUT", f"/api/keyposes/{keypose_id}", keypose.model_dump(mode="json")))
-        sync()
-        return saved
+    app.put("/api/keyposes/{keypose_id}")(service.put_keypose)
 
-    @app.delete("/api/keyposes/{keypose_id}")
-    def delete_keypose(keypose_id: str) -> None:
-        pi_send("DELETE", f"/api/keyposes/{keypose_id}")
-        sync()
+    app.delete("/api/keyposes/{keypose_id}")(service.delete_keypose)
 
-    arm_lock = threading.Lock()  # ArmModel is not thread-safe; FastAPI runs these in a thread pool
-    arm_cache: dict[str, ArmModel] = {}
 
-    @app.post("/api/plan")
-    def post_plan(project: Project) -> PlanResult:
-        config = store.robot_config()
-        try:
-            camera = store.camera(project.camera.name)
-        except KeyError:
-            raise HTTPException(404, f"本地缓存里没有相机 {project.camera.name}，先同步")
-        with arm_lock:
-            key = config.model_dump_json()
-            if key not in arm_cache:
-                arm_cache.clear()
-                arm_cache[key] = ArmModel(config)
-            return plan(project, config, camera, arm_cache[key])
+    app.post("/api/plan")(service.post_plan)
+
+    app.router.routes.extend(mcp_app.routes)
+
+    @app.websocket("/ws/events")
+    async def event_socket(ws: WebSocket):
+        await events.serve(ws)
 
     app.mount("/static/robot", StaticFiles(directory=ROBOT_DIR), name="robot")
     if WEB_DIST.exists():

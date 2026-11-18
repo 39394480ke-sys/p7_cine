@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "../../contracts";
-import { copyProject, isDirty, openProject, removeProject, renameProject, useCompose } from "../../logic/compose";
+import { copyProject, isDirty, openProject, removeProject, renameProject, save, useCompose } from "../../logic/compose";
 import { useStore } from "../../logic/store";
 import { boardName } from "../../logic/board";
 
@@ -43,8 +43,8 @@ function Row({ p, menuId, setMenuId }: { p: Project; menuId: string | null; setM
     };
   }, [menuOpen, setMenuId]);
 
-  const open = () => {
-    if (!isOpen && isDirty(useCompose.getState()) && !confirm("当前工程还没保存，换工程会丢掉修改。继续？")) return;
+  const open = async () => {
+    if (!isOpen && isDirty(useCompose.getState()) && !(await save())) return;
     if (!isOpen) openProject(p);
     close();
   };

@@ -23,7 +23,7 @@ export type Selection = Sel | null;
 
 interface Compose {
   project: Project | null;
-  savedJson: string | null; // project as last saved, to show "未保存"
+  savedJson: string | null; // project as last saved, for autosave bookkeeping
   past: Project[];
   future: Project[];
   dragStart: Project | null; // snapshot before a transient drag
@@ -53,13 +53,15 @@ const clone = (p: Project): Project => structuredClone(p);
 // ── opening and saving ─────────────────────────────────────────────────
 
 export function openProject(p: Project | null): void {
+  externalEpoch++;
   put({ project: p ? clone(p) : null, savedJson: p ? JSON.stringify(p) : null, past: [], future: [], dragStart: null,
     selection: null, multi: [], rangeEnd: null, playhead: null, playing: 0, ghostQ: null, ghostKey: null, plan: null,
     rev: get().rev + 1, planRev: -1 });
   schedulePlan();
 }
 
-export function newProject(): void {
+export async function newProject(): Promise<void> {
+  if (isDirty(get()) && !(await save())) return;
   const st = useStore.getState();
   const camera = st.status?.camera ?? st.cameras.find((c) => c.name === "none") ?? { name: "none", version: 0 };
   const n = st.projects.filter((p) => p.name.startsWith("新工程")).length + 1;
@@ -70,18 +72,95 @@ export function newProject(): void {
   };
   openProject(p);
   put({ savedJson: null });
+  await save();
 }
 
-export async function save(): Promise<boolean> {
+let saving: Promise<boolean> | null = null;
+let externalEpoch = 0;
+let externalPlanRev = -1;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+export async function save(keepalive = false): Promise<boolean> {
+  clearTimeout(saveTimer);
+  if (saving) {
+    if (!(await saving)) return false;
+    return isDirty(get()) ? save(keepalive) : true;
+  }
   const p = get().project;
-  if (!p) return false;
-  const saved = await saveProject(p);
-  if (!saved) return false;
-  const stamped = { ...p, updated_at: saved.updated_at };
-  // edits made while saving stay, and keep the project marked unsaved
-  if (get().project === p) put({ project: stamped, savedJson: JSON.stringify(stamped) });
-  else put({ savedJson: JSON.stringify(stamped) });
-  return true;
+  if (!p) return true;
+  const epoch = externalEpoch;
+  saving = (async () => {
+    const saved = await saveProject(p, keepalive);
+    if (!saved) return false;
+    // An event or another opened project supersedes an older HTTP response.
+    if (externalEpoch !== epoch || get().project?.id !== p.id) return true;
+    if (get().project === p) put({ project: saved, savedJson: JSON.stringify(saved) });
+    else put({ savedJson: JSON.stringify(saved) });
+    return true;
+  })();
+  let ok: boolean;
+  try { ok = await saving; }
+  finally { saving = null; }
+  // Switching projects must also flush edits made while the first save was in flight.
+  return ok && isDirty(get()) && !get().dragStart ? save(keepalive) : ok;
+}
+
+/** Logic stays here; Lower only mounts/unmounts this lifecycle. */
+export function startAutosave(): () => void {
+  const changed = () => {
+    clearTimeout(saveTimer);
+    if (isDirty(get()) && !get().dragStart) saveTimer = setTimeout(() => void save(), 1000);
+  };
+  const unsub = useCompose.subscribe((s, prev) => {
+    if (s.project !== prev.project || s.dragStart !== prev.dragStart || s.savedJson !== prev.savedJson) changed();
+  });
+  const tab = useStore.subscribe((s, prev) => {
+    if (s.tab !== prev.tab && isDirty(get())) void save();
+  });
+  let flushed: Project | null = null;
+  const flush = () => {
+    const p = get().project;
+    if (!p || !isDirty(get()) || flushed === p) return;
+    flushed = p;
+    // Unload cannot wait for an earlier request's promise to run its continuation.
+    if (saving) void saveProject(p, true);
+    else void save(true);
+  };
+  const hidden = () => { if (document.visibilityState === "hidden") flush(); };
+  addEventListener("pagehide", flush);
+  addEventListener("beforeunload", flush);
+  document.addEventListener("visibilitychange", hidden);
+  changed();
+  return () => {
+    unsub(); tab(); clearTimeout(saveTimer);
+    removeEventListener("pagehide", flush);
+    removeEventListener("beforeunload", flush);
+    document.removeEventListener("visibilitychange", hidden);
+  };
+}
+
+/** One externally saved version is one undo step, retaining existing history and selection. */
+export function receiveProject(p: Project): void {
+  const s = get();
+  if (s.project?.id !== p.id || JSON.stringify(s.project) === JSON.stringify(p)) return;
+  externalEpoch++;
+  clearTimeout(saveTimer);
+  const exists = (sel: Sel) => sel.kind === "node" ? (p.nodes ?? []).some(n => n.id === sel.id) : (p.edges ?? []).some(e => e.id === sel.id);
+  externalPlanRev = s.rev + 1;
+  put({ project: clone(p), savedJson: JSON.stringify(p), past: [...s.past, s.project].slice(-HISTORY),
+    future: [], dragStart: null, rev: externalPlanRev,
+    selection: s.selection && exists(s.selection) ? s.selection : null, multi: s.multi.filter(exists),
+    rangeEnd: (p.edges ?? []).some(e => e.id === s.rangeEnd) ? s.rangeEnd : null,
+    playing: 0, ghostQ: null, ghostKey: null });
+  schedulePlan();
+}
+
+export function receiveDeletion(id: string): void {
+  if (get().project?.id !== id) return;
+  externalEpoch++;
+  clearTimeout(saveTimer);
+  openProject(null);
+  useStore.getState().showToast("当前工程已被删除");
 }
 
 export const isDirty = (s: Compose) => !!s.project && s.savedJson !== JSON.stringify(s.project);
@@ -376,7 +455,7 @@ async function runPlan(): Promise<void> {
   // the plan and what it writes back go in together, as one update
   const next = writeBack(get().project!, r);
   const planRev = next ? rev + 1 : rev;
-  put({ plan: r, planRev, rev: planRev, planning: false, ...(next ? { project: next } : {}) });
+  put({ plan: r, planRev, rev: planRev, planning: false, ...(next ? { project: next, ...(externalPlanRev === rev ? { savedJson: JSON.stringify(next) } : {}) } : {}) });
 }
 
 /** The project with lengthened durations and recomputed node q/pose, or null when nothing changes. */
@@ -517,7 +596,7 @@ export async function importProject(text: string): Promise<void> {
   } catch {
     return toast("这不是工程文件");
   }
-  if (isDirty(get()) && !confirm("当前工程还没保存，导入会丢掉修改。继续？")) return;
+  if (isDirty(get()) && !(await save())) return;
   const taken = useStore.getState().projects.some((x) => x.id === p.id) || get().project?.id === p.id;
   if (taken) p = { ...p, id: uid(), name: uniqueName(p.name) };
   const saved = await saveProject(p);

@@ -1,0 +1,231 @@
+"""Mac 本地共享服务：HTTP 和 AI 使用相同的缓存、同步及编排逻辑。"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import urllib.error
+import urllib.request
+from contextvars import ContextVar
+from functools import wraps
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, TypeAdapter
+
+from shared.contracts import LocalEvent, CameraProfile, KeyPose, PlanResult, Project, RobotConfig
+from shared.library import Store
+from shared.planner import plan
+from shared.validation import ArmModel
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = ROOT / "data" / "computer"
+ROBOT_DIR = ROOT / "shared" / "robot"
+WEB_DIST = ROOT / "computer" / "web" / "dist"
+SETTINGS = DATA_DIR / "settings.json"
+SYNCED = DATA_DIR / "projects_synced.json"  # project id → its updated_at at the last project sync
+BOARD_NAMES = {"rdk": "RDK", "pi": "树莓派"}
+PI_TIMEOUT = 2.0  # s, one request to the Pi; no retries here
+
+log = logging.getLogger("computer")
+
+
+class Settings(BaseModel):
+    pi_host: str = "192.168.127.10"  # RDK X5; scripts/use_board.sh rewrites the file when switching
+    pi_port: int = 8000
+    board: Literal["rdk", "pi"] = "rdk"  # main controller board, named in the page text
+
+
+def load_settings() -> Settings:
+    """Created with the defaults on first run; edit the file to point at another Pi."""
+    if not SETTINGS.exists():
+        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        SETTINGS.write_text(Settings().model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return Settings.model_validate_json(SETTINGS.read_text(encoding="utf-8"))
+
+
+event_origin = ContextVar("event_origin", default=("web", None))
+
+
+def serialized(fn):
+    @wraps(fn)
+    def call(self, *args, **kwargs):
+        with self.edit_lock:
+            return fn(self, *args, **kwargs)
+    return call
+
+
+class LocalService:
+    """HTTP 与 AI 共用的缓存、同步及编排入口。"""
+
+    def __init__(self, emit):
+        self.store = Store(DATA_DIR)
+        self._emit = emit
+        self.arm_lock = threading.Lock()
+        self.arm_cache: dict[str, ArmModel] = {}
+        self.edit_lock = threading.RLock()
+
+    def emit(self, event):
+        source, turn_id = event_origin.get()
+        if event.source in ("web", "sync"):
+            event = event.model_copy(update={"source": source, "turn_id": turn_id})
+        self._emit(event)
+
+    def pi_get(self, path: str):
+        s = load_settings()
+        url = f"http://{s.pi_host}:{s.pi_port}{path}"
+        try:
+            with urllib.request.urlopen(url, timeout=PI_TIMEOUT) as r:
+                return json.loads(r.read())
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise HTTPException(502, f"连不上{BOARD_NAMES[s.board]} {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
+
+    def pi_send(self, method: str, path: str, body: dict | None = None):
+        """One write request to the Pi; its HTTP errors come back to the page unchanged."""
+        s = load_settings()
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(f"http://{s.pi_host}:{s.pi_port}{path}", data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=PI_TIMEOUT) as r:
+                text = r.read()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as e:
+            detail = json.loads(e.read() or b"{}").get("detail", str(e))
+            raise HTTPException(e.code, detail)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise HTTPException(502, f"连不上{BOARD_NAMES[s.board]} {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
+
+    @serialized
+    def sync(self) -> dict:
+        """Replace the cache with the Pi's robot config, camera library and key poses."""
+        config = RobotConfig.model_validate(self.pi_get("/api/robot_config"))
+        cameras = TypeAdapter(list[CameraProfile]).validate_python(self.pi_get("/api/cameras"))
+        keyposes = TypeAdapter(list[KeyPose]).validate_python(self.pi_get("/api/keyposes"))
+        self.store.save_robot_config(config, bump=False)
+        for cam in cameras:
+            self.store.save_camera(cam, bump=False)
+        names = {cam.name for cam in cameras}
+        for path in (DATA_DIR / "cameras").glob("*.json"):
+            if path.stem not in names:
+                path.unlink()
+        ids = {kp.id for kp in keyposes}
+        for kp in keyposes:
+            self.store.save_keypose(kp)
+        for kp in self.store.keyposes():
+            if kp.id not in ids:
+                self.store.delete_keypose(kp.id)
+        self.emit(LocalEvent(kind="cache_changed", source="web"))
+        log.info("已同步：配置 v%d，相机 %d 个，关键姿态 %d 个", config.version, len(cameras), len(keyposes))
+        return {"robot_config_version": config.version, "cameras": len(cameras), "keyposes": len(keyposes)}
+
+    def get_robot_config(self) -> RobotConfig:
+        return self.store.robot_config()
+
+    def get_cameras(self) -> list[CameraProfile]:
+        return self.store.cameras()
+
+    @serialized
+    def put_camera(self, name: str, profile: CameraProfile) -> CameraProfile:
+        saved = CameraProfile.model_validate(self.pi_send("PUT", f"/api/cameras/{name}", profile.model_dump(mode="json")))
+        self.sync()
+        return saved
+
+    @serialized
+    def delete_camera(self, name: str) -> None:
+        self.pi_send("DELETE", f"/api/cameras/{name}")
+        self.sync()
+
+    def get_keyposes(self) -> list[KeyPose]:
+        return self.store.keyposes()
+
+    def get_projects(self) -> list[Project]:
+        return self.store.projects()
+
+    @serialized
+    def put_project(self, project_id: str, project: Project, source: str = "web", turn_id: str | None = None) -> Project:
+        """Save to the Mac cache only; "同步工程" takes it to the Pi (data doc, section 七)."""
+        if project.id != project_id:
+            raise HTTPException(400, "工程 id 和地址里的不一致")
+        saved = self.store.save_project(project.model_copy(update={
+            "updated_at": datetime.now(timezone.utc), "robot_config_version": self.store.robot_config().version}))
+        self.emit(LocalEvent(kind="project_saved", project_id=saved.id, project=saved, source=source, turn_id=turn_id))
+        return saved
+
+    def synced_stamps(self) -> dict[str, str]:
+        return json.loads(SYNCED.read_text(encoding="utf-8")) if SYNCED.exists() else {}
+
+    def write_stamps(self, stamps: dict[str, str]) -> None:
+        SYNCED.write_text(json.dumps(stamps, indent=1) + "\n", encoding="utf-8")
+
+    def project_sync_state(self) -> dict:
+        """Ids of the cached projects changed since the last project sync (or never synced)."""
+        stamps = self.synced_stamps()
+        return {"unsynced": [p.id for p in self.store.projects() if stamps.get(p.id) != p.updated_at.isoformat()]}
+
+    @serialized
+    def sync_projects(self) -> dict:
+        """Only on "同步工程": the later saved copy of each project wins on both sides; one that is
+        only on one side is copied to the other. Nothing is backed up."""
+        remote = {p.id: p for p in TypeAdapter(list[Project]).validate_python(self.pi_get("/api/projects"))}
+        local = {p.id: p for p in self.store.projects()}
+        pushed = pulled = 0
+        stamps: dict[str, str] = {}
+        for pid in remote.keys() | local.keys():
+            mine, theirs = local.get(pid), remote.get(pid)
+            if theirs is None or (mine is not None and mine.updated_at > theirs.updated_at):
+                kept = Project.model_validate(self.pi_send("PUT", f"/api/projects/{pid}", mine.model_dump(mode="json", by_alias=True)))
+                pushed += 1
+                if kept.updated_at != mine.updated_at:  # the Pi had a later one after all
+                    self.store.save_project(kept)
+                    self.emit(LocalEvent(kind="project_saved", project_id=kept.id, project=kept, source="sync"))
+                    pulled += 1
+            elif mine is None or theirs.updated_at > mine.updated_at:
+                kept = self.store.save_project(theirs)
+                self.emit(LocalEvent(kind="project_saved", project_id=kept.id, project=kept, source="sync"))
+                pulled += 1
+            else:
+                kept = mine
+            stamps[pid] = kept.updated_at.isoformat()
+        self.write_stamps(stamps)
+        self.emit(LocalEvent(kind="cache_changed", source="sync"))
+        log.info("工程已同步：推送 %d 个，拉回 %d 个", pushed, pulled)
+        return {"pushed": pushed, "pulled": pulled}
+
+    @serialized
+    def delete_project(self, project_id: str, source: str = "web", turn_id: str | None = None) -> None:
+        """Only while the Pi answers: delete there first, then here."""
+        self.pi_send("DELETE", f"/api/projects/{project_id}")
+        self.store.delete_project(project_id)
+        self.emit(LocalEvent(kind="project_deleted", project_id=project_id, source=source, turn_id=turn_id))
+        stamps = self.synced_stamps()
+        if stamps.pop(project_id, None) is not None:
+            self.write_stamps(stamps)
+
+    @serialized
+    def put_keypose(self, keypose_id: str, keypose: KeyPose) -> KeyPose:
+        """Rename: the Pi keeps the key pose library; the cache follows by a sync."""
+        saved = KeyPose.model_validate(self.pi_send("PUT", f"/api/keyposes/{keypose_id}", keypose.model_dump(mode="json")))
+        self.sync()
+        return saved
+
+    @serialized
+    def delete_keypose(self, keypose_id: str) -> None:
+        self.pi_send("DELETE", f"/api/keyposes/{keypose_id}")
+        self.sync()
+
+    @serialized
+    def post_plan(self, project: Project) -> PlanResult:
+        config = self.store.robot_config()
+        try:
+            camera = self.store.camera(project.camera.name)
+        except KeyError:
+            raise HTTPException(404, f"本地缓存里没有相机 {project.camera.name}，先同步")
+        with self.arm_lock:
+            key = config.model_dump_json()
+            if key not in self.arm_cache:
+                self.arm_cache.clear()
+                self.arm_cache[key] = ArmModel(config)
+            return plan(project, config, camera, self.arm_cache[key])

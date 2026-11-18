@@ -1,0 +1,53 @@
+"""MCP 2.x 仅包装普通 Python 工具，HTTP 由 Mac 服务承载。"""
+import asyncio
+from functools import wraps
+import re
+
+from pydantic import ValidationError
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from .tools import AITools
+
+
+class ChineseMCPServer(MCPServer):
+    async def call_tool(self, name, arguments, context=None):
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as exc:
+            # SDK 2.x adds an English prefix even to deliberately raised ToolError.
+            cause = exc.__cause__
+            if isinstance(cause, ValidationError):
+                fields = "、".join(".".join(map(str, e["loc"])) for e in cause.errors())
+                raise ToolError(f"参数不正确：{fields}。请按工具参数定义填写必填项和正确的数据类型") from exc
+            message = re.sub(r"^Error executing tool [^:]+: ", "", str(exc))
+            if not re.search(r"[\u4e00-\u9fff]", message):
+                message = f"无法调用工具「{name}」，请检查工具名和参数"
+            raise ToolError(message) from exc
+
+
+def create_mcp(service):
+    server = ChineseMCPServer("reBot_cine", instructions=(
+        "工程是一条单链，不分叉、不成环。工程、节点、目标点和关键姿态用 id 或名字指定；"
+        "连线用 id 或起点名>终点名。重名请用 id。位置用米，角度用弧度，时间用秒。"
+        "改动自动保存并实时显示在网页，可 Ctrl-Z 撤销。改完建议运行 plan_project。"
+        "只读取机械臂状态和编辑工程，没有运动控制工具。"))
+    api = AITools(service)
+
+    def wrap(fn):
+        @wraps(fn)
+        async def invoke(*args, **kwargs):
+            try:
+                return await asyncio.to_thread(fn, *args, **kwargs)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+            except Exception as exc:
+                raise ToolError("操作失败：本地服务无法完成该操作，请检查参数及缓存配置") from exc
+        return invoke
+
+    for name in dir(api):
+        fn = getattr(api, name)
+        if not name.startswith('_') and callable(fn):
+            server.add_tool(wrap(fn), name=name, description=fn.__doc__)
+    return server

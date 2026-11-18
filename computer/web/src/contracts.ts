@@ -70,6 +70,7 @@ export interface Contracts {
   Interval?: Interval;
   Issue?: Issue;
   KeyPose?: KeyPose;
+  LocalEvent?: LocalEvent;
   Node?: Node;
   NodeSolution?: NodeSolution;
   NodeTime?: NodeTime;
@@ -208,6 +209,33 @@ export interface KeyPose {
   pose: Pose;
   camera: CameraRef;
 }
+export interface LocalEvent {
+  kind: "project_saved" | "project_deleted" | "cache_changed";
+  project_id?: string | null;
+  project?: Project | null;
+  source: string;
+  turn_id?: string | null;
+}
+export interface Project {
+  schema_version?: 1;
+  id: string;
+  name: string;
+  robot_config_version: number;
+  camera: CameraRef;
+  targets?: Target[];
+  nodes?: Node[];
+  edges?: Edge[];
+  updated_at: string;
+}
+export interface Target {
+  id: string;
+  name: string;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  pos: [number, number, number];
+}
 export interface Node {
   id: string;
   name: string;
@@ -276,26 +304,6 @@ export interface Section {
 export interface Preview {
   points?: [number, number, number][];
   speeds?: number[];
-}
-export interface Project {
-  schema_version?: 1;
-  id: string;
-  name: string;
-  robot_config_version: number;
-  camera: CameraRef;
-  targets?: Target[];
-  nodes?: Node[];
-  edges?: Edge[];
-  updated_at: string;
-}
-export interface Target {
-  id: string;
-  name: string;
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  pos: [number, number, number];
 }
 export interface RobotConfig {
   version: number;

@@ -3,8 +3,9 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
-  edit, exportProject, importProject, isDirty, newProject, redo, removeSelected, save, saveAs, undo, useCompose,
+  edit, exportProject, importProject, isDirty, newProject, redo, removeSelected, save, saveAs, startAutosave, undo, useCompose,
 } from "../../logic/compose";
+import { startEvents } from "../../logic/events";
 import { syncProjects } from "../../logic/local";
 import { useStore } from "../../logic/store";
 import { Canvas, typing } from "./Canvas";
@@ -12,7 +13,6 @@ import { Menu } from "../Menu";
 import { Timeline } from "./Timeline";
 import { boardName } from "../../logic/board";
 
-const AUTOSAVE = 30_000; // ms, to the Mac cache only (user doc, 保存和同步)
 
 /** ⌘Z / Ctrl+Z undo, with Shift redo; Delete or Backspace removes the selection. Only on this tab. */
 function useComposeKeys() {
@@ -37,20 +37,13 @@ function useComposeKeys() {
   }, []);
 }
 
-/** Mounted by Lower, so it keeps saving while the "找机位" tab is shown. Closing or reloading the
- * page with unsaved changes asks first. */
 export function useAutosave() {
-  useEffect(() => {
-    const id = setInterval(() => { if (isDirty(useCompose.getState())) void save(); }, AUTOSAVE);
-    const warn = (e: BeforeUnloadEvent) => { if (isDirty(useCompose.getState())) e.preventDefault(); };
-    addEventListener("beforeunload", warn);
-    return () => { clearInterval(id); removeEventListener("beforeunload", warn); };
-  }, []);
+  useEffect(startAutosave, []);
+  useEffect(startEvents, []);
 }
 
 export function ProjectBar({ execution }: { execution: ReactNode }) {
   const project = useCompose((s) => s.project);
-  const dirty = useCompose(isDirty);
   const canUndo = useCompose((s) => s.past.length > 0);
   const canRedo = useCompose((s) => s.future.length > 0);
   const cameras = useStore((s) => s.cameras);
@@ -64,7 +57,7 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
   useEffect(() => setName(project?.name ?? ""), [project?.name]);
 
   const camName = project?.camera.name;
-  const state = !project ? "" : dirty ? "未保存" : unsynced.includes(project.id) ? `未同步到${boardName()}` : "已保存";
+  const state = !project ? "" : unsynced.includes(project.id) ? `未同步到${boardName()}` : "已保存";
   const sync = async () => {
     if (isDirty(useCompose.getState()) && !(await save())) return;
     setSyncing(true);
@@ -99,8 +92,7 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
         </button>
         {menu && <Menu {...menu} label="工程菜单" onClose={() => setMenu(null)} items={[
           { label: "新建", onClick: () => {
-            if (isDirty(useCompose.getState()) && !confirm("当前工程还没保存，新建会丢掉修改。继续？")) return;
-            newProject();
+            void newProject();
           } },
           { label: "导入", onClick: () => file.current?.click() },
           { label: "另存为", disabled: !project, onClick: () => {
@@ -137,7 +129,6 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
             </svg>
           </button>
           <span className="lbl" style={{ color: state === "已保存" ? "var(--text-dim)" : "var(--warn)" }}>{state}</span>
-          <button className="btn sm" type="button" disabled={!dirty} title="保存到本机 ⌘S" onClick={() => void save()}>保存</button>
           <button className="btn sm" type="button" disabled={!online || syncing} title={online ? `和${boardName()}对一次，较晚保存的那份留下` : `要连着${boardName()}才能和${boardName()}对一次，较晚保存的那份留下`}
             onClick={sync}>{syncing ? "同步中…" : "同步工程"}</button>
         </div>

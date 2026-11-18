@@ -20,3 +20,5 @@ from .teleop import TeleopCmd
 from .trajectory import Section, Trajectory
 
 from .tracking import TrackFrame, TrackResult
+
+from .events import LocalEvent
