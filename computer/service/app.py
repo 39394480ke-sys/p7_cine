@@ -27,6 +27,7 @@ import urllib.request
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -45,6 +46,7 @@ ROBOT_DIR = ROOT / "shared" / "robot"
 WEB_DIST = ROOT / "computer" / "web" / "dist"
 SETTINGS = DATA_DIR / "settings.json"
 SYNCED = DATA_DIR / "projects_synced.json"  # project id → its updated_at at the last project sync
+BOARD_NAMES = {"rdk": "RDK", "pi": "树莓派"}
 PI_TIMEOUT = 2.0  # s, one request to the Pi; no retries here
 
 log = logging.getLogger("computer")
@@ -53,6 +55,7 @@ log = logging.getLogger("computer")
 class Settings(BaseModel):
     pi_host: str = "192.168.127.10"  # RDK X5; scripts/use_board.sh rewrites the file when switching
     pi_port: int = 8000
+    board: Literal["rdk", "pi"] = "rdk"  # main controller board, named in the page text
 
 
 def load_settings() -> Settings:
@@ -145,7 +148,7 @@ def create_app() -> FastAPI:
             with urllib.request.urlopen(url, timeout=PI_TIMEOUT) as r:
                 return json.loads(r.read())
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise HTTPException(502, f"连不上树莓派 {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
+            raise HTTPException(502, f"连不上{BOARD_NAMES[s.board]} {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
 
     def pi_send(method: str, path: str, body: dict | None = None):
         """One write request to the Pi; its HTTP errors come back to the page unchanged."""
@@ -161,7 +164,7 @@ def create_app() -> FastAPI:
             detail = json.loads(e.read() or b"{}").get("detail", str(e))
             raise HTTPException(e.code, detail)
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise HTTPException(502, f"连不上树莓派 {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
+            raise HTTPException(502, f"连不上{BOARD_NAMES[s.board]} {s.pi_host}:{s.pi_port}：{getattr(e, 'reason', e)}")
 
     @app.get("/api/settings")
     def get_settings() -> Settings:

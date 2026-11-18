@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import type { Project } from "../../contracts";
 import { copyProject, isDirty, openProject, removeProject, renameProject, useCompose } from "../../logic/compose";
 import { useStore } from "../../logic/store";
+import { boardName } from "../../logic/board";
 
 const close = () => useStore.getState().set({ overlay: null });
 
@@ -53,7 +54,7 @@ function Row({ p, menuId, setMenuId }: { p: Project; menuId: string | null; setM
     if (n && n !== p.name) await renameProject(p, n);
   };
   const remove = async () => {
-    if (confirm(`删除工程"${p.name}"？树莓派和本机上的都会删掉，不能恢复。`)) await removeProject(p.id);
+    if (confirm(`删除工程"${p.name}"？${boardName()}和本机上的都会删掉，不能恢复。`)) await removeProject(p.id);
   };
 
   return (
@@ -98,7 +99,7 @@ function Row({ p, menuId, setMenuId }: { p: Project; menuId: string | null; setM
             onClick={() => { setMenuId(null); void copyProject(p); }}>复制</button>
           <button className="btn sm" role="menuitem" type="button"
             onClick={() => { setMenuId(null); setRenaming(p.name); }}>重命名</button>
-          <button className="btn sm outline-danger" role="menuitem" type="button" disabled={!online} title={online ? "" : "要连着树莓派"}
+          <button className="btn sm outline-danger" role="menuitem" type="button" disabled={!online} title={online ? "" : `要连着${boardName()}`}
             onClick={() => { setMenuId(null); void remove(); }}>删除</button>
         </div>, document.body,
       )}

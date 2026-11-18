@@ -7,6 +7,7 @@
 import type { CommandResult, CommandType, RobotStatus, TeleopCmd } from "../contracts";
 import { syncIfStale } from "./local";
 import { useStore } from "./store";
+import { boardName } from "./board";
 
 const STATUS_TIMEOUT = 1000; // ms
 const RECONNECT_DELAY = 1000; // ms
@@ -70,7 +71,7 @@ function drop(delay = RECONNECT_DELAY): void {
   control = teleop = null;
   c?.close();
   t?.close();
-  for (const done of pending.values()) done({ request_id: "", ok: false, message: "和树莓派的连接断了" });
+  for (const done of pending.values()) done({ request_id: "", ok: false, message: `和${boardName()}的连接断了` });
   pending.clear();
   useStore.getState().set({ conn: "offline" });
   clearTimeout(retry);
@@ -82,12 +83,12 @@ export function send(type: CommandType, payload?: Record<string, unknown>): Prom
   const ws = control;
   const request_id = crypto.randomUUID();
   if (!ws || ws.readyState !== WebSocket.OPEN) {
-    return Promise.resolve({ request_id, ok: false, message: "没有连上树莓派" });
+    return Promise.resolve({ request_id, ok: false, message: `没有连上${boardName()}` });
   }
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       pending.delete(request_id);
-      resolve({ request_id, ok: false, message: "树莓派没有回复" });
+      resolve({ request_id, ok: false, message: `${boardName()}没有回复` });
     }, REPLY_TIMEOUT);
     pending.set(request_id, (r) => {
       clearTimeout(timer);

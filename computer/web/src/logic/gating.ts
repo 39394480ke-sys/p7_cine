@@ -3,6 +3,7 @@
 
 import type { CameraProfile, RobotState, RobotStatus } from "../contracts";
 import type { Conn, Mode, Vec3 } from "./store";
+import { boardName } from "./board";
 
 export const NO_CAMERA = "none";
 
@@ -69,7 +70,7 @@ export function gates(
   const calibrated = isCalibrated(cameras.find((c) => c.name === status?.camera.name));
 
   const lockMsg = !online
-    ? conn === "offline" ? "未连接树莓派 · 正在自动重连" : "正在连接树莓派…"
+    ? conn === "offline" ? `未连接${boardName()} · 正在自动重连` : `正在连接${boardName()}…`
     : state === "DISCONNECTED" ? "电机驱动未连接"
     : control === "none" ? "未持有控制权 · 只能查看"
     : control === "other" ? "只读 · 另一个页面持有控制权"

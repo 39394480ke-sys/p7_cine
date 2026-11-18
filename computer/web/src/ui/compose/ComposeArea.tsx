@@ -10,6 +10,7 @@ import { useStore } from "../../logic/store";
 import { Canvas, typing } from "./Canvas";
 import { Menu } from "../Menu";
 import { Timeline } from "./Timeline";
+import { boardName } from "../../logic/board";
 
 const AUTOSAVE = 30_000; // ms, to the Mac cache only (user doc, 保存和同步)
 
@@ -63,7 +64,7 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
   useEffect(() => setName(project?.name ?? ""), [project?.name]);
 
   const camName = project?.camera.name;
-  const state = !project ? "" : dirty ? "未保存" : unsynced.includes(project.id) ? "未同步到树莓派" : "已保存";
+  const state = !project ? "" : dirty ? "未保存" : unsynced.includes(project.id) ? `未同步到${boardName()}` : "已保存";
   const sync = async () => {
     if (isDirty(useCompose.getState()) && !(await save())) return;
     setSyncing(true);
@@ -137,7 +138,7 @@ export function ProjectBar({ execution }: { execution: ReactNode }) {
           </button>
           <span className="lbl" style={{ color: state === "已保存" ? "var(--text-dim)" : "var(--warn)" }}>{state}</span>
           <button className="btn sm" type="button" disabled={!dirty} title="保存到本机 ⌘S" onClick={() => void save()}>保存</button>
-          <button className="btn sm" type="button" disabled={!online || syncing} title={online ? "和树莓派对一次，较晚保存的那份留下" : "要连着树莓派才能和树莓派对一次，较晚保存的那份留下"}
+          <button className="btn sm" type="button" disabled={!online || syncing} title={online ? `和${boardName()}对一次，较晚保存的那份留下` : `要连着${boardName()}才能和${boardName()}对一次，较晚保存的那份留下`}
             onClick={sync}>{syncing ? "同步中…" : "同步工程"}</button>
         </div>
       )}

@@ -39,7 +39,7 @@ class Backend:
                 raise RuntimeError("settings.json 与 scripts/pi.env 的主控板地址不一致，请运行 scripts/use_board.sh 统一。")
         else:
             settings.parent.mkdir(parents=True, exist_ok=True)
-            settings.write_text(json.dumps({"pi_host": self.host, "pi_port": self.port}, indent=2) + "\n")
+            settings.write_text(json.dumps({"pi_host": self.host, "pi_port": self.port, "board": board}, indent=2) + "\n")
 
     def revision(self):
         return subprocess.check_output(["bash", "scripts/code_rev.sh"], cwd=self.root, text=True).strip()

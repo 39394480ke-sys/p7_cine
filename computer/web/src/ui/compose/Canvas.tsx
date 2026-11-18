@@ -23,6 +23,7 @@ import {
 import { useStore } from "../../logic/store";
 import { Menu, type MenuItem } from "../Menu";
 import { NO_TONE, segTones } from "./segments";
+import { boardName } from "../../logic/board";
 
 export const TYPE_NAME: Record<Edge["type"], string> = { joint: "关节运动", linear: "直线", spline: "平滑曲线", orbit: "围绕目标" };
 const SHORT_NAME: Record<Edge["type"], string> = { joint: "关节", linear: "直线", spline: "平滑", orbit: "围绕目标" };
@@ -310,7 +311,7 @@ export function Canvas() {
 
   const menuItems = (): (MenuItem | null)[] => {
     const on = menu?.on;
-    const needArm = armReady ? undefined : "要连着树莓派";
+    const needArm = armReady ? undefined : `要连着${boardName()}`;
     if (!on) {
       const at = dropPoint(menu!);
       return [
@@ -399,7 +400,7 @@ export function Canvas() {
         <Panel position="top-left" className="row">
           <button className="btn sm" type="button" title="按链的顺序排成一行"
             onClick={() => { arrange(); requestAnimationFrame(() => void fitView(FIT)); }}>整理</button>
-          <button className="btn primary sm" type="button" disabled={!armReady} title={online ? "" : "要连着树莓派"}
+          <button className="btn primary sm" type="button" disabled={!armReady} title={online ? "" : `要连着${boardName()}`}
             onClick={() => addNodeFromArm()}>添加当前姿态</button>
         </Panel>
       </ReactFlow>

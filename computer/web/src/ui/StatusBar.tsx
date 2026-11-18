@@ -4,6 +4,7 @@ import { useGates } from "./useGates";
 import { STATE_TEXT, cameraLabel, isCalibrated } from "../logic/gating";
 import { run } from "../logic/link";
 import { useStore } from "../logic/store";
+import { boardName } from "../logic/board";
 
 function CameraMenu({ canSwitch }: { canSwitch: boolean }) {
   const open = useStore((s) => s.camMenu);
@@ -75,7 +76,7 @@ export function StatusBar() {
       background: "var(--bar)", borderBottom: "1px solid var(--line)", position: "relative", zIndex: 6,
     }}>
       <div className="status-devices">
-        <div title="由树莓派启动参数决定，网页不能切换" style={{
+        <div title={`由${boardName()}启动参数决定，网页不能切换`} style={{
           ...pillBase, background: isSim ? "var(--accent)" : "var(--warn)", color: isSim ? "var(--accent-ink)" : "var(--warn-ink)",
         }}>
           <b style={{ fontSize: 15, letterSpacing: ".06em" }}>{isSim ? "仿真" : "真机"}</b>

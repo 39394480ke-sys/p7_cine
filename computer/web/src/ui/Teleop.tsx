@@ -7,6 +7,7 @@ import { Slider, Stick } from "./Controls";
 import { pointAhead } from "../logic/teleop";
 import { type Frame, type Mode, useStore } from "../logic/store";
 import { run } from "../logic/link";
+import { boardName } from "../logic/board";
 
 const LABELS = {
   camera: {
@@ -94,7 +95,7 @@ function TargetPicker() {
   const [fix, setFix] = useState<{ text: string; bad: boolean } | null>(null);
   const record = (which: 1 | 2) => {
     const st = useStore.getState();
-    if (!st.status) return st.showToast("要连着树莓派");
+    if (!st.status) return st.showToast(`要连着${boardName()}`);
     const v = viewOf(st.status.camera_pose);
     set({ targetHow: "views" });
     if (which === 1) {
@@ -123,7 +124,7 @@ function TargetPicker() {
     const st = useStore.getState();
     if (how === "ahead") {
       const d = parseFloat(dist);
-      if (!st.status || !(d > 0)) return st.showToast("距离要大于 0，并且要连着树莓派");
+      if (!st.status || !(d > 0)) return st.showToast(`距离要大于 0，并且要连着${boardName()}`);
       set({ target: pointAhead(st.status.camera_pose.pos, st.status.camera_pose.quat, d) });
     } else {
       const p = xyz.map(parseFloat);

@@ -9,6 +9,7 @@ import { totalTime, useCompose, validPlan } from "../logic/compose";
 import { run } from "../logic/link";
 import { deleteKeypose, renameKeypose } from "../logic/local";
 import { useStore } from "../logic/store";
+import { boardName } from "../logic/board";
 
 function nodeName(id: string) {
   return useCompose.getState().project?.nodes?.find((n) => n.id === id)?.name ?? id;
@@ -40,7 +41,7 @@ function ExecBar({ compact = false }: { compact?: boolean }) {
   };
   const start = async () => {
     const t = validPlan()?.trajectory;
-    if (!t || useStore.getState().status?.traj_id !== t.id) return showToast("树莓派上的轨迹不是当前工程这一版，先下发");
+    if (!t || useStore.getState().status?.traj_id !== t.id) return showToast(`${boardName()}上的轨迹不是当前工程这一版，先下发`);
     const r = await run("start");
     if (r.ok && r.message) showToast(r.message, false);
   };
@@ -131,9 +132,9 @@ function KeyPoses({ heading = true }: { heading?: boolean }) {
       </div>
       {selected && (
         <div className="row" style={{ gap: 6 }}>
-          <button className="btn sm" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : "要连着树莓派"}
+          <button className="btn sm" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : `要连着${boardName()}`}
             onClick={() => setRenaming(selected.name)}>重命名</button>
-          <button className="btn sm outline-danger" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : "要连着树莓派"}
+          <button className="btn sm outline-danger" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : `要连着${boardName()}`}
             onClick={remove}>删除</button>
         </div>
       )}

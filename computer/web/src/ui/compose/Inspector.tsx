@@ -8,6 +8,7 @@ import {
 } from "../../logic/compose";
 import { useStore } from "../../logic/store";
 import { TYPE_NAME } from "./Canvas";
+import { boardName } from "../../logic/board";
 
 /** Text or number field that commits on Enter or blur, not on every key. */
 function Field({ value, onCommit, num, width, label }: {
@@ -58,7 +59,7 @@ function NodePanel({ n }: { n: Node }) {
       <span className="mono" style={{ fontSize: "var(--fs-xs)", color: "var(--text-dim)", lineHeight: 1.5 }}>
         光心 {n.pose.pos.map((v) => (v * 1000).toFixed(0)).join(", ")} mm
       </span>
-      <button className="btn sm" type="button" disabled={!online || !status} title={online ? "" : "要连着树莓派"} onClick={() => updateNodeFromArm(n.id)}>用当前姿态更新</button>
+      <button className="btn sm" type="button" disabled={!online || !status} title={online ? "" : `要连着${boardName()}`} onClick={() => updateNodeFromArm(n.id)}>用当前姿态更新</button>
       <div className="row">
         <button className="btn sm" type="button" style={{ flex: 1 }} onClick={copy}>复制节点</button>
         <button className="btn sm outline-danger" type="button" style={{ flex: 1 }} onClick={removeSelected}>删除</button>

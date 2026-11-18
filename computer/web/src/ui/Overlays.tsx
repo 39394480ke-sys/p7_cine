@@ -8,6 +8,7 @@ import { DEADZONE } from "../logic/gamepad";
 import { reconnect, run } from "../logic/link";
 import { sync } from "../logic/local";
 import { useStore } from "../logic/store";
+import { boardName } from "../logic/board";
 
 const close = () => useStore.getState().set({ overlay: null });
 
@@ -126,7 +127,7 @@ function SettingsDrawer() {
         <div style={{ flex: 1, overflow: "auto", padding: "18px 16px", display: "flex", flexDirection: "column", gap: 22 }}>
           <div className="col" style={{ gap: 10 }}>
             <span className="lbl">连接</span>
-            <div style={line}><span>树莓派地址</span><span className="mono" title="地址记在 Mac 的 data/computer/settings.json" style={{ color: "#c3c8cd" }}>{address}</span></div>
+            <div style={line}><span>{boardName()}地址</span><span className="mono" title="地址记在 Mac 的 data/computer/settings.json" style={{ color: "#c3c8cd" }}>{address}</span></div>
             <div style={{ ...line, justifyContent: "flex-end" }}>
               <button className="btn" type="button" onClick={reconnect}>重新连接</button>
             </div>
@@ -134,7 +135,7 @@ function SettingsDrawer() {
               <span>状态</span>
               <span className="row"><span className="dot" style={{ background: g.online ? "var(--ok)" : "var(--warn)" }} />{conn === "online" ? "已连接" : "重连中…"}</span>
             </div>
-            <div style={line}><span>运行模式</span><span className="dim" title="由树莓派启动参数决定">{isSim ? "仿真" : "真机"}</span></div>
+            <div style={line}><span>运行模式</span><span className="dim" title={`由${boardName()}启动参数决定`}>{isSim ? "仿真" : "真机"}</span></div>
           </div>
           <div className="col" style={{ gap: 10 }}>
             <span className="lbl">显示</span>
