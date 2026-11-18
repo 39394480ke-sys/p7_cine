@@ -1,11 +1,12 @@
 // Shared conversation state. The transport can later be served by an in-process assistant.
 import { create } from "zustand";
-import type { ChatHistory, ChatRequest } from "../contracts";
+import type { ChatHistory, ChatMessage, ChatRequest } from "../contracts";
 import { commit, isDirty, save, selected, useCompose } from "./compose";
 import { useStore } from "./store";
 
 interface ChatUI {
   history: ChatHistory;
+  pending: ChatMessage | null;
   open: boolean;
   full: boolean;
   draft: string;
@@ -13,7 +14,7 @@ interface ChatUI {
   ready: boolean;
 }
 export const useChat = create<ChatUI>(() => ({
-  history: { messages: [], turn: null }, open: false, full: false, draft: "", sending: false, ready: false,
+  history: { messages: [], turn: null }, pending: null, open: false, full: false, draft: "", sending: false, ready: false,
 }));
 let epoch = 0;
 export const activeTurn = () => {
@@ -28,7 +29,9 @@ export function isProjectLocked(id: string | null | undefined): boolean {
 }
 export function applyChat(history: ChatHistory): void {
   epoch++;
-  useChat.setState({ history, ready: true });
+  useChat.setState(s => ({ history, ready: true,
+    pending: s.pending && !(history.messages ?? []).some(m => m.role === "user" && m.text === s.pending!.text
+      && !(s.history.messages ?? []).some(old => old.id === m.id)) ? s.pending : null }));
 }
 export function toggleChat(): void {
   useChat.setState(s => ({ open: !s.open }));
@@ -54,7 +57,10 @@ export async function sendChat(): Promise<boolean> {
   const ui = useChat.getState();
   const text = ui.draft.trim();
   if (!text || !ui.ready || ui.sending || activeTurn()) return false;
-  useChat.setState({ sending: true });
+  const pending: ChatMessage = { id: crypto.randomUUID(), role: "user", text,
+    created_at: new Date().toISOString(), turn_id: "local-pending" };
+  useChat.setState({ sending: true, pending, draft: "" });
+  let accepted = false;
   try {
     // Finish dragging as well as typing before publishing the snapshot to the assistant.
     if (useCompose.getState().dragStart) commit();
@@ -65,7 +71,10 @@ export async function sendChat(): Promise<boolean> {
       selection: selected().map(s => ({ kind: s.kind, id: s.id })),
     } };
     const ok = await request("/api/ai/messages", "POST", body);
-    if (ok && useChat.getState().draft === ui.draft) useChat.setState({ draft: "" });
+    accepted = ok;
     return ok;
-  } finally { useChat.setState({ sending: false }); }
+  } finally {
+    useChat.setState(s => ({ sending: false, pending: null,
+      draft: accepted ? s.draft : ui.draft + (s.draft ? "\n" + s.draft : "") }));
+  }
 }

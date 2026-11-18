@@ -33,6 +33,23 @@
   --danger-deep: #8e2f24;
   --ok: #6cc98a;
 
+  /* AI switch and chat popover, derived from the console accent */
+  --ai-pill-bg: #1e2229;
+  --ai-pill-border: rgba(255, 255, 255, 0.1);
+  --ai-tab-on: #f3f4f6;
+  --ai-tab-on-ink: var(--bg);
+  --ai-mid-fill: color-mix(in srgb, var(--accent) 7%, #171b20);
+  --ai-tint: color-mix(in srgb, var(--accent) 10%, transparent);
+  --ai-border: color-mix(in srgb, var(--accent) 35%, transparent);
+  --ai-border-on: color-mix(in srgb, var(--accent) 75%, transparent);
+  --ai-glow: color-mix(in srgb, var(--accent) 30%, transparent);
+  --ai-divider: rgba(255, 255, 255, 0.07);
+  --ai-user-fill: color-mix(in srgb, var(--accent) 22%, transparent);
+  --ai-user-border: color-mix(in srgb, var(--accent) 30%, transparent);
+  --ai-pop-bg: rgba(24, 28, 36, 0.88);
+  --ai-pop-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+  --ai-pop-radius: 16px;
+
   /* type */
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, monospace;
