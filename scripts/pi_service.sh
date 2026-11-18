@@ -75,7 +75,12 @@ mkdir -p data/pi/logs
 PATH="$env_dir/bin:$PATH" nohup python -m pi.service --driver "$driver" --port "$port" \
   > data/pi/logs/service.log 2>&1 < /dev/null &
 pid=$!
-sleep 4
+# Wait for the status API (about 6 s on the RDK X5, 4 s on the Pi), at most 30 s.
+for ((i=0; i<60; i++)); do
+  if ! kill -0 "$pid" 2>/dev/null; then break; fi
+  if curl --silent --fail --max-time 1 "http://127.0.0.1:$port/api/status" >/dev/null; then break; fi
+  sleep 0.5
+done
 tail -5 data/pi/logs/service.log
-if ! kill -0 "$pid" 2>/dev/null; then echo "树莓派服务启动失败，请查看日志。" >&2; exit 1; fi
+if ! kill -0 "$pid" 2>/dev/null; then echo "主控板服务启动失败，请查看日志。" >&2; exit 1; fi
 REMOTE

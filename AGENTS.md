@@ -60,20 +60,30 @@
 - 碰撞检查还不包括相机机身，以后要给每台相机加上外形
 - 变速曲线现在只有自动（auto）这一种，预设曲线和自定义曲线以后再加
 
-## 两台机器
+## 机器
+
+Mac 加一块主控板。主控板现在换成 RDK X5（地瓜黑客松），树莓派留作备用；两块板跑的是同一份 `pi/` 代码，本文其他地方说的"树莓派"都指当前选中的主控板。
 
 | 机器 | 地址 | 环境 |
 | --- | --- | --- |
 | Mac | 本机，代码在 `/Users/ke/dev/reBot_cine` | mamba 环境 `cine`，装 `.[computer]` |
-| 树莓派 4B | `bensonpi@192.168.1.107`（网线，主机名 BensonPi），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
+| RDK X5（默认） | `sunrise@192.168.127.10`（网线直连 Mac，出厂固定 IP；主机名 BensonRDK），代码在 `~/reBot_cine` | RDK OS 3.5.0（Ubuntu 22.04），系统 Python 3.10 不用；Miniforge 在 `~/miniforge3`，环境 `cine`（Python 3.12），装 `.[pi]` |
+| 树莓派 4B（备用） | `bensonpi@192.168.1.107`（网线，主机名 BensonPi），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
 
-树莓派地址写在两处：脚本从 `scripts/pi.env` 读；网页从 `data/computer/settings.json` 读（本地服务第一次启动时自动生成）。
+选哪块板：`scripts/use_board.sh rdk` 或 `pi`，写到 `data/computer/board`（不进仓库），并把网页读的 `data/computer/settings.json` 改成同一个地址；不带参数显示当前选的。两块板的地址写在 `scripts/pi.env`。切换后重启 reBot_cine App 或本地服务。
+
+RDK X5 的几点不同：
+- 直连 Mac 时没有外网，下载照样经 Mac 的代理；板子没联网时开机时间会回到 2000 年，HTTPS 下载会报证书无效，先用 Mac 的时间校准：`ssh sunrise@192.168.127.10 "sudo date -u -s '$(date -u '+%F %T')'"`。
+- CPU 是 8 个 A55 小核，单核慢。实测每个 5 ms 控制周期里：控制逻辑约 0.15 ms，仿真推进约 3.9 ms（几乎都是碰撞计算），遥控逆解 2–3.6 ms（末端 / 目标锁定）。所以仿真模式下空闲也会偶尔超时，仿真加遥控时超时很多，跑 `pi_probe.py` 功能都正常。真机不跑仿真，但遥控时逆解加串口收发能不能在 5 ms 内做完，要插上 USB2CAN 实测。
+- 服务启动约 6 s（树莓派约 4 s）。
+- 标定数据（`data/pi/` 里的限位、速度）还没从树莓派拷过来，现在用的是出厂默认配置，上真机前要拷。
 
 ## 常用命令
 
 ```bash
 mamba activate cine
 python scripts/check_model.py      # 基准点、逆解、重力力矩自检
+scripts/use_board.sh rdk           # 选主控板（rdk / pi），不带参数显示当前的
 scripts/sync.sh                    # 把代码同步到树莓派（rsync --delete，不碰 data/）
 scripts/pi_env.sh                  # 在树莓派上建好或更新 cine 环境（下载经 Mac 的代理）
 scripts/pi_run.sh python scripts/check_model.py   # 在树莓派上运行一条命令

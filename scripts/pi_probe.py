@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import subprocess
 import time
 import urllib.request
 import uuid
@@ -21,10 +22,11 @@ import websockets
 
 from shared.contracts import CameraRef, Command, CommandResult, RobotConfig, RobotStatus, TeleopCmd, Trajectory
 
-ENV = dict(l.split("=", 1) for l in (Path(__file__).parent / "pi.env").read_text().splitlines()
-           if "=" in l and not l.startswith("#"))
-HOST = ENV["PI_HOST"].split("@")[-1]
-BASE = f"{HOST}:{ENV['PI_PORT']}"
+PI_HOST, PI_PORT = subprocess.check_output(  # pi.env picks the board, so let bash read it
+    ["bash", "-c", 'source scripts/pi.env; printf "%s\\n" "$PI_HOST" "$PI_PORT"'],
+    cwd=Path(__file__).resolve().parents[1], text=True).split()
+HOST = PI_HOST.split("@")[-1]
+BASE = f"{HOST}:{PI_PORT}"
 CLIENT = str(uuid.uuid4())
 
 

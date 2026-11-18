@@ -51,7 +51,7 @@ log = logging.getLogger("computer")
 
 
 class Settings(BaseModel):
-    pi_host: str = "192.168.1.107"
+    pi_host: str = "192.168.127.10"  # RDK X5; scripts/use_board.sh rewrites the file when switching
     pi_port: int = 8000
 
 
