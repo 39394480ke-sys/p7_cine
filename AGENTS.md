@@ -70,7 +70,7 @@ Mac 加一块主控板。主控板现在换成 RDK X5（地瓜黑客松），树
 | RDK X5（默认） | `sunrise@192.168.127.10`（网线直连 Mac，出厂固定 IP；主机名 BensonRDK），代码在 `~/reBot_cine` | RDK OS 3.5.0（Ubuntu 22.04），系统 Python 3.10 不用；Miniforge 在 `~/miniforge3`，环境 `cine`（Python 3.12），装 `.[pi]` |
 | 树莓派 4B（备用） | `bensonpi@192.168.1.107`（网线，主机名 BensonPi），代码在 `~/reBot_cine` | Miniforge 在 `~/miniforge3`，环境 `cine`，装 `.[pi]` |
 
-选哪块板：`scripts/use_board.sh rdk` 或 `pi`，写到 `data/computer/board`（不进仓库），并把网页读的 `data/computer/settings.json` 改成同一个地址；不带参数显示当前选的。两块板的地址写在 `scripts/pi.env`。切换后重启 reBot_cine App 或本地服务。
+选哪块板：平时在 reBot_cine App 控制面板右上角点「RDK X5 | 树莓派」；当前板上的机械臂使能着时不让切，先在网页上失能。切换后控制台网页自动刷新，原来那块板上的服务不动。命令行也可以：`scripts/use_board.sh rdk` 或 `pi`，不带参数显示当前选的。两种方式都写 `data/computer/board`（不进仓库），并把网页读的 `data/computer/settings.json`（地址和板名）改成同一块；两块板的地址写在 `scripts/pi.env`。网页文字里的「RDK」「树莓派」跟着这个选择。
 
 RDK X5 的几点不同：
 - 直连 Mac 时没有外网，下载照样经 Mac 的代理；板子没联网时开机时间会回到 2000 年，HTTPS 下载会报证书无效，先用 Mac 的时间校准：`ssh sunrise@192.168.127.10 "sudo date -u -s '$(date -u '+%F %T')'"`。

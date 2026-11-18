@@ -74,7 +74,7 @@ class Bridge:
         self._app = app
 
     def action(self, name):
-        if name in {'real', 'sim', 'sync', 'console', 'stop'}:
+        if name in {'real', 'sim', 'sync', 'console', 'stop', 'board:rdk', 'board:pi'}:
             self._app.enqueue(name)
 
     def answer(self, value):
@@ -129,7 +129,7 @@ class Application:
         mismatch = bool(status and status['code_rev'] != rev)
         state = status['state'] if status else '—'
         self.emit('render', dict(
-            board=self.backend.board_name,
+            board=self.backend.board,
             connection=f"{'连不上' if kind == 'offline' else '已连接'} {self.backend.host}",
             service=('仿真' if status['is_sim'] else '真机') if status else
                     dict(stopped='未在运行', offline='未知', unresponsive='在运行，接口无回应')[kind],
@@ -161,7 +161,25 @@ class Application:
                         self.console = None
             window.events.closed += closed
 
+    def switch_board(self, board):
+        """Only while the current board's arm is not enabled (or the board is unreachable):
+        the console would otherwise lose an arm that is holding or moving."""
+        if board == self.backend.board:
+            return
+        kind, status = self.backend.check()
+        if status and status['state'] not in SAFE:
+            raise RuntimeError(f'{self.backend.board_name}上的机械臂还在使能（{STATE_NAMES.get(status["state"], status["state"])}），'
+                               '先在网页上失能，再切换主控板。')
+        self.backend.switch_board(board)
+        with self.lock:
+            console = self.console
+        if console is not None:  # the page reads the board when it loads
+            console.evaluate_js('location.reload()')
+
     def operate(self, name):
+        if name.startswith('board:'):
+            self.switch_board(name.split(':', 1)[1])
+            return
         if name == 'console':
             self.open_console()
             return

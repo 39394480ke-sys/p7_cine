@@ -24,12 +24,16 @@ class Backend:
         self.local_port = local_port
         self.local_process = None
         self.local_log = None
+        self._load()
+
+    def _load(self):
+        """Read the selected board from scripts/pi.env; settings.json must point at the same one."""
         raw = subprocess.check_output(
             ["bash", "-c", 'source scripts/pi.env; printf "%s\\n" "$BOARD" "$PI_HOST" "$PI_PORT"'],
             cwd=self.root, text=True,
         ).splitlines()
-        board, self.ssh_host, port = raw
-        self.board_name = BOARD_NAMES[board]  # picked with scripts/use_board.sh
+        self.board, self.ssh_host, port = raw
+        self.board_name = BOARD_NAMES[self.board]  # picked with scripts/use_board.sh
         self.host = self.ssh_host.split("@")[-1]
         self.port = int(port)
         settings = self.root / "data/computer/settings.json"
@@ -39,7 +43,12 @@ class Backend:
                 raise RuntimeError("settings.json 与 scripts/pi.env 的主控板地址不一致，请运行 scripts/use_board.sh 统一。")
         else:
             settings.parent.mkdir(parents=True, exist_ok=True)
-            settings.write_text(json.dumps({"pi_host": self.host, "pi_port": self.port, "board": board}, indent=2) + "\n")
+            settings.write_text(json.dumps({"pi_host": self.host, "pi_port": self.port, "board": self.board}, indent=2) + "\n")
+
+    def switch_board(self, board):
+        """Point the scripts and the web page at another board. Its service is left as it is."""
+        self.script("use_board.sh", board)
+        self._load()
 
     def revision(self):
         return subprocess.check_output(["bash", "scripts/code_rev.sh"], cwd=self.root, text=True).strip()
