@@ -30,6 +30,9 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from computer.ai.mcp import create_mcp
+from computer.ai.agent import Assistant
+from computer.ai.registry import ToolRegistry
+from shared.contracts import BrainInfo
 from computer.ai.conversation import Conversation
 from computer.ai.proposals import Proposals
 from computer.service.events import EventHub
@@ -47,7 +50,9 @@ def create_app() -> FastAPI:
     service.conversation = chat
     proposals = Proposals(service, chat)
     service.proposals = proposals
-    mcp = create_mcp(service)
+    registry = ToolRegistry(service)
+    agent = Assistant(DATA_DIR, chat, registry)
+    mcp = create_mcp(service, registry)
     mcp_app = mcp.streamable_http_app()
     active_track: tuple[WebSocket, TrackingSession] | None = None
     track_lock = asyncio.Lock()
@@ -62,12 +67,14 @@ def create_app() -> FastAPI:
         expiry = asyncio.create_task(expire_proposals())
         try:
             events.loop = asyncio.get_running_loop()
+            agent.start()
             async with mcp.session_manager.run():
                 yield
         finally:
             expiry.cancel()
             with suppress(asyncio.CancelledError):
                 await expiry
+            agent.close()
             chat.close()
             if active_track is not None:
                 socket, session = active_track
@@ -176,6 +183,10 @@ def create_app() -> FastAPI:
 
     app.post("/api/plan")(service.post_plan)
 
+    @app.get("/api/ai/brain")
+    def get_brain() -> BrainInfo:
+        return agent.info()
+
     @app.get("/api/ai/chat")
     def get_chat() -> ChatHistory:
         return chat.snapshot()
@@ -183,7 +194,9 @@ def create_app() -> FastAPI:
     @app.post("/api/ai/messages")
     def send_message(message: ChatRequest) -> ChatHistory:
         try:
-            return chat.send(message)
+            result = chat.send(message)
+            agent.wake()
+            return result
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 

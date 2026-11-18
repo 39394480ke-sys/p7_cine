@@ -27,3 +27,5 @@ from .chat import ChatContext, ChatSelection, ChatRequest, ChatMessage, ChatTurn
 
 from .proposal import ArmProposal, ProposalPreview, ProposalClaim, ProposalReport, ProposalExecution
 from .chat import ChatArchive
+
+from .agent import AISettings, BrainInfo

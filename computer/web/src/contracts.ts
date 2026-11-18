@@ -55,7 +55,9 @@ export type ErrorCode =
   | "HEARTBEAT_LOST";
 
 export interface Contracts {
+  AISettings?: AISettings;
   ArmProposal?: ArmProposal;
+  BrainInfo?: BrainInfo;
   CalibProgress?: CalibProgress;
   CalibResult?: CalibResult;
   CameraNamePayload?: CameraNamePayload;
@@ -101,6 +103,11 @@ export interface Contracts {
   TrackResult?: TrackResult;
   Trajectory?: Trajectory;
   Workspace?: Workspace;
+}
+export interface AISettings {
+  brain?: "deepseek" | "relay";
+  model?: "deepseek-flash" | "deepseek-v4-pro";
+  base_url?: string;
 }
 export interface ArmProposal {
   id: string;
@@ -202,6 +209,11 @@ export interface CommandResult {
   data?: {
     [k: string]: unknown;
   } | null;
+}
+export interface BrainInfo {
+  brain: "deepseek" | "relay";
+  model: string;
+  has_key: boolean;
 }
 /**
  * Payload of set_camera and calibrate_payload.

@@ -14,6 +14,7 @@ from shared.contracts import ChatArchive, ChatHistory, ChatMessage, ChatRequest,
 
 # 包装层提供调用者身份，内置助手也可用；不作为消息数据或配置保存。
 relay_client = ContextVar("relay_client", default=None)
+expected_turn = ContextVar("expected_turn", default=None)
 
 
 class Conversation:
@@ -24,6 +25,7 @@ class Conversation:
         self.known_turns = {m.turn_id for m in self.history.messages}
         self.claims: dict[str, str] = {}
         self.closed = False
+        self.internal_brain = False
 
     def _active(self):
         t = self.history.turn
@@ -89,7 +91,8 @@ class Conversation:
                 self.claims.pop(actor, None)
             while not self.closed and not (cancel and cancel.is_set()):
                 t = self._active()
-                if t and t.state == "waiting":
+                permitted = not self.internal_brain or actor == "builtin:" + (t.turn_id if t else "")
+                if t and t.state == "waiting" and permitted and (expected_turn.get() in (None, t.turn_id)):
                     message = next(m for m in self.history.messages if m.turn_id == t.turn_id and m.role == "user")
                     context = self._context(message)
                     t.state = "processing"
@@ -107,6 +110,10 @@ class Conversation:
     def current_turn_id(self):
         with self.condition:
             active = self._active()
+            if expected_turn.get() and (not active or active.turn_id != expected_turn.get() or self.closed):
+                raise ValueError("这一轮已停止或已结束")
+            if active and self.internal_brain and relay_client.get() != "builtin:" + active.turn_id:
+                raise ValueError("本轮由内置助手处理")
             claim = self.claims.get(relay_client.get())
             if claim and (not active or claim != active.turn_id):
                 raise ValueError("这一轮已结束或已停止，请先 wait_for_message 领取下一条消息")
@@ -184,6 +191,18 @@ class Conversation:
                 t.project_ids.append(event.project_id)
                 self._persist()
                 self._broadcast("turn_changed")  # lock affected pages before replacing their project
+
+    def interrupt_restart(self):
+        with self.condition:
+            t = self._active()
+            if not t:
+                return
+            tid = t.turn_id
+            self.stop()
+            self.history.messages.append(ChatMessage(id=str(uuid4()), role="assistant",
+                text="服务重启，这一轮已中断", created_at=datetime.now(timezone.utc), turn_id=tid))
+            self._persist()
+            self._broadcast("chat_message")
 
     def close(self):
         with self.condition:

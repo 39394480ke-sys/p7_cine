@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .tools import AITools
+from .registry import ToolRegistry
 from .conversation import relay_client
 
 
@@ -33,7 +33,7 @@ class ChineseMCPServer(MCPServer):
             relay_client.reset(token)
 
 
-def create_mcp(service):
+def create_mcp(service, registry=None):
     server = ChineseMCPServer("reBot_cine", instructions=(
         "工程是一条单链，不分叉、不成环。工程、节点、目标点和关键姿态用 id 或名字指定；"
         "连线用 id 或起点名>终点名。重名请用 id。位置用米，角度用弧度，时间用秒。"
@@ -41,23 +41,32 @@ def create_mcp(service):
         "动臂只能 propose_arm_action 提案，由网页执行；needs_confirm 为真时必须等用户确认，wait_proposal 可等结果串起多步操作。"
         "中转循环：先 wait_for_message，处理消息（可调用编排工具），再 reply，然后再次 wait_for_message。"
         "同一轮的工程改动可一次撤销；用户停止后不要继续编辑，重新等待消息。"))
-    api = AITools(service)
+    registry = registry or ToolRegistry(service)
 
     def wrap(fn):
         @wraps(fn)
         async def invoke(*args, **kwargs):
+            cancel = threading.Event()
+            def invoke_sync():
+                registry.cancel.event = cancel
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    registry.cancel.event = None
             try:
-                return await asyncio.to_thread(fn, *args, **kwargs)
+                return await asyncio.to_thread(invoke_sync)
             except ValueError as exc:
                 raise ToolError(str(exc)) from exc
             except Exception as exc:
                 raise ToolError("操作失败：本地服务无法完成该操作，请检查参数及缓存配置") from exc
+            finally:
+                cancel.set()
         return invoke
 
-    for name in dir(api):
-        fn = getattr(api, name)
-        if not name.startswith('_') and callable(fn):
-            server.add_tool(wrap(fn), name=name, description=fn.__doc__)
+    for name, fn in registry.functions.items():
+        server.add_tool(wrap(fn), name=name, description=fn.__doc__)
+        # Exactly the same JSON Schema is advertised to both brains.
+        server._tool_manager.get_tool(name).parameters = registry.models[name].model_json_schema()
     chat = service.conversation
     if chat is not None:
         @server.tool()
@@ -72,17 +81,6 @@ def create_mcp(service):
                 cancel.set()
                 with chat.condition:
                     chat.condition.notify_all()
-
-        @server.tool()
-        async def wait_proposal(id: str, timeout: float = 120) -> dict:
-            """等待操作卡片终态（执行、失败、取消、过期），timeout 单位秒，超时返回当前状态；用于串起先使能、再下发、再开始。"""
-            cancel = threading.Event()
-            try:
-                return await asyncio.to_thread(service.proposals.wait, id, timeout, cancel)
-            except ValueError as exc:
-                raise ToolError(str(exc)) from exc
-            finally:
-                cancel.set()
 
         @server.tool()
         async def reply(text: str) -> dict:
