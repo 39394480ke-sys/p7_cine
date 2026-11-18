@@ -315,7 +315,9 @@ class Executor:
                 or cam.name != self.camera.name or cam.version != self.camera.version):
             raise Rejected(ErrorCode.VERSION_MISMATCH, "配置或相机已经变了，请重新编排、上传")
         q0 = np.asarray(self.traj.q[0])
-        if np.max(np.abs(self.q_meas - q0)) <= self.config.start_tolerance:
+        # Compare the hold target, not the measured angles: playback continues from the command,
+        # and a payload can keep the measured angles off by more than the tolerance (data doc 5).
+        if np.max(np.abs(self.hold_q - q0)) <= self.config.start_tolerance:
             if self._uploaded_path is None:
                 raise Rejected(ErrorCode.UNKNOWN_TRAJ, "请重新上传以准备回放样条")
             self._rate_job = None
