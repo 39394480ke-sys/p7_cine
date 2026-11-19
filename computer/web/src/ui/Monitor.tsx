@@ -11,7 +11,8 @@ export function Monitor() {
   const cross = useStore((s) => s.cross);
   const video = useRef<HTMLVideoElement>(null);
   const tracking = useTrackingMonitor(video);
-  // Selection preview and TRACKING are green; SEARCHING and LOST are red.
+  // Selection preview and TRACKING are green; SEARCHING and LOST are red. A view-only box
+  // (drawn while the camera could not turn) has dashed corners.
   const boxColor = (index: number) =>
     index === 1 || tracking.state === "TRACKING" ? "var(--ok)" : "var(--danger)";
   const area = useRef<HTMLDivElement>(null);
@@ -95,13 +96,14 @@ export function Monitor() {
               fontSize: "var(--fs-sm)", color: "var(--warn)", pointerEvents: "none" }}>{error}</span>
           )}
           {([tracking.box, tracking.selection] as const).map((b, index) => b && (
-            <div key={index} className="tracking-box" style={{
+            <div key={index} className={"tracking-box" + (index === 0 && !tracking.drive ? " view-only" : "")} style={{
               left: b[0] / 640 * 100 + "%", top: b[1] / tracking.height * 100 + "%",
               width: b[2] / 640 * 100 + "%", height: b[3] / tracking.height * 100 + "%",
               color: boxColor(index),
             }}>
               {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={"tracking-corner " + corner} />)}
               {index === 0 && <button type="button" className="tracking-cancel" aria-label="取消跟踪"
+                title={tracking.drive ? undefined : "只看框，镜头不会转"}
                 style={{ background: boxColor(index) }} onPointerDown={(e) => e.stopPropagation()} onClick={stopTracking}>×</button>}
             </div>
           ))}

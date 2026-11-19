@@ -87,6 +87,7 @@
 .tracking-corner.tr { top: 0; right: 0; border-top-width: 3px; border-right-width: 3px; }
 .tracking-corner.bl { bottom: 0; left: 0; border-bottom-width: 3px; border-left-width: 3px; }
 .tracking-corner.br { bottom: 0; right: 0; border-bottom-width: 3px; border-right-width: 3px; }
+.tracking-box.view-only .tracking-corner { border-style: dashed; }
 .tracking-cancel {
   position: absolute;
   left: 0;
