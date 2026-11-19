@@ -96,6 +96,9 @@ function KeyPoses({ heading = true }: { heading?: boolean }) {
   const online = useStore((s) => s.conn === "online");
   const [renaming, setRenaming] = useState<string | null>(null);
   const selected = poses.find((p) => p.id === ghost);
+  const stopping = g.mine && g.state === "MOVING_TO_POSE";
+  const gotoHint = !g.online ? `要连着${boardName()}` : !g.mine ? "要先获取控制权"
+    : !g.gotoKeypose ? "保持状态下才能前往" : "";
   const rename = async () => {
     const n = renaming?.trim();
     setRenaming(null);
@@ -131,6 +134,12 @@ function KeyPoses({ heading = true }: { heading?: boolean }) {
           </div>
         ))}
       </div>
+      {(selected || stopping) && <button className={`btn ${stopping ? "warn" : "primary"}`} type="button"
+        style={{ height: 36, width: "100%" }} disabled={!stopping && !g.gotoKeypose}
+        title={stopping ? "" : gotoHint}
+        onClick={() => stopping ? run("pause") : selected && run("move_to_keypose", { id: selected.id })}>
+        {stopping ? "停止" : "前往"}
+      </button>}
       {selected && (
         <div className="row" style={{ gap: 6 }}>
           <button className="btn sm" type="button" style={{ flex: 1 }} disabled={!online} title={online ? "" : `要连着${boardName()}`}

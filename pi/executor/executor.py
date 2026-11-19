@@ -36,7 +36,7 @@ from shared.contracts import (
     TeleopCmd,
     Trajectory,
 )
-from shared.validation import ArmModel, check_trajectory, se3_to_pose
+from shared.validation import ArmModel, check_joint_limits, check_trajectory, check_workspace, se3_to_pose
 
 from .motion import JointMotion, Playback, SplinePath, brake_for_limits, scaled_limits
 from .teleop import Teleop
@@ -44,7 +44,7 @@ from .teleop import Teleop
 log = logging.getLogger("executor")
 
 S = RobotState
-P2P_STATES = (S.MOVING_TO_START, S.PARKING, S.CALIBRATING)  # Ruckig point-to-point moves
+P2P_STATES = (S.MOVING_TO_START, S.MOVING_TO_POSE, S.PARKING, S.CALIBRATING)  # Ruckig point-to-point moves
 
 # payload calibration (data doc, section 四 2)
 CALIB_SETTLE = 0.5  # s, wait at each pose before sampling
@@ -181,6 +181,39 @@ class Executor:
             return CommandResult(request_id=cmd.request_id, ok=True, message="轨迹复核通过，样条已准备")
         except Rejected as exc:
             return CommandResult(request_id=cmd.request_id, ok=False, error_code=exc.code, message=exc.message)
+
+    def move_to_keypose(self, client_id: str, q) -> None:
+        """Validate a joint-space move from the holding target. Raises Rejected."""
+        with self.lock:
+            self._need_owner(client_id)
+            self._need_state(S.HOLD)
+            config, camera = self.config, self.camera
+            start = self.hold_q.copy()
+        # A pose at a limit (the parking pose, a saved key pose) can read a hair past it:
+        # pull it in when it is within start_tolerance.
+        lo, hi = np.asarray(config.q_min), np.asarray(config.q_max)
+
+        def pull_in(x):
+            near = (x >= lo - config.start_tolerance) & (x <= hi + config.start_tolerance)
+            return np.where(near, np.clip(x, lo, hi), x)
+
+        target = pull_in(np.asarray(q, dtype=float))
+        problem = check_joint_limits(target, config)
+        if problem:
+            raise Rejected(problem.code, problem.message)
+        steps = max(1, math.ceil(float(np.max(np.abs(target - start))) / 0.02))
+        samples = np.linspace(pull_in(start), target, steps + 1)
+        problem = check_joint_limits(samples, config) or check_workspace(samples, config, camera, ArmModel(config))
+        if problem:
+            raise Rejected(problem.code, problem.message)
+        with self.lock:
+            self._need_owner(client_id)
+            self._need_state(S.HOLD)
+            if config is not self.config or camera is not self.camera:
+                raise Rejected(ErrorCode.VERSION_MISMATCH, "配置或相机已经改变，请重新前往")
+            if not np.array_equal(start, self.hold_q):
+                raise Rejected(ErrorCode.BAD_STATE, "保持位置已经改变，请重新前往")
+            self._start_move(S.MOVING_TO_POSE, target)
 
     def set_camera(self, client_id: str, camera: CameraProfile) -> None:
         """set_camera command. Raises Rejected."""
@@ -422,6 +455,9 @@ class Executor:
         return self._track(m.q, m.dq)
 
     def _cycle_moving_to_start(self) -> JointCommand:
+        return self._cycle_p2p()
+
+    def _cycle_moving_to_pose(self) -> JointCommand:
         return self._cycle_p2p()
 
     def _cycle_parking(self) -> JointCommand:

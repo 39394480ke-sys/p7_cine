@@ -15,7 +15,8 @@ export type CommandType =
   | "resume"
   | "abort"
   | "ack_fault"
-  | "save_keypose";
+  | "save_keypose"
+  | "move_to_keypose";
 export type RobotState =
   | "DISCONNECTED"
   | "DISABLED"
@@ -23,6 +24,7 @@ export type RobotState =
   | "GRAVITY_COMP"
   | "TELEOP"
   | "MOVING_TO_START"
+  | "MOVING_TO_POSE"
   | "PARKING"
   | "CALIBRATING"
   | "RUNNING"
@@ -80,6 +82,7 @@ export interface Contracts {
   Issue?: Issue;
   KeyPose?: KeyPose;
   LocalEvent?: LocalEvent;
+  MoveToKeyposePayload?: MoveToKeyposePayload;
   Node?: Node;
   NodeSolution?: NodeSolution;
   NodeTime?: NodeTime;
@@ -369,6 +372,9 @@ export interface Node {
    * @maxItems 2
    */
   canvas_xy?: [number, number];
+}
+export interface MoveToKeyposePayload {
+  id: string;
 }
 /**
  * Recomputed q and pose for one node; the web page writes them back into the Project.

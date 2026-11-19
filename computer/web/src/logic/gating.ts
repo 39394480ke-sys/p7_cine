@@ -16,6 +16,7 @@ export const STATE_TEXT: Record<RobotState | "OFFLINE", [string, string]> = {
   GRAVITY_COMP: ["手推", "var(--warn)"],
   PARKING: ["回零中", "var(--warn)"],
   MOVING_TO_START: ["移到起点", "var(--warn)"],
+  MOVING_TO_POSE: ["前往姿态", "var(--warn)"],
   CALIBRATING: ["负载校准中", "var(--warn)"],
   RUNNING: ["运行中", "var(--accent)"],
   PAUSED: ["暂停", "var(--warn)"],
@@ -40,6 +41,7 @@ export interface Gates {
   handNeedsCalib: boolean;
   setCamera: boolean;
   saveKeypose: boolean;
+  gotoKeypose: boolean;
   calibrate: boolean; // calibrate_payload
   upload: boolean;
   start: boolean;
@@ -79,6 +81,7 @@ export function gates(
     : state === "GRAVITY_COMP" ? "手推中 · 遥控无效"
     : state === "PARKING" ? "回零中 · 遥控无效"
     : state === "MOVING_TO_START" ? "移到起点中 · 遥控无效"
+    : state === "MOVING_TO_POSE" ? "前往姿态中 · 遥控无效"
     : state === "CALIBRATING" ? "负载校准中 · 遥控无效"
     : state === "RUNNING" || state === "PAUSED" ? "运镜执行中 · 遥控无效"
     : tab !== "find" ? "切回「找机位」才能遥控"
@@ -98,12 +101,14 @@ export function gates(
     handNeedsCalib: online && !calibrated && (state === "HOLD" || state === "DISABLED"),
     setCamera: s("DISABLED", "HOLD"),
     saveKeypose: s("HOLD", "GRAVITY_COMP"),
+    gotoKeypose: s("HOLD"),
     calibrate: s("HOLD"),
     upload: s("HOLD"),
     start: s("HOLD") && !!status?.traj_id,
     stop: !mine ? null
       : state === "PARKING" ? "停止回零"
       : state === "MOVING_TO_START" ? "停止移动"
+      : state === "MOVING_TO_POSE" ? "停止前往"
       : state === "CALIBRATING" ? "停止校准"
       : null,
     ackFault: s("FAULT"),

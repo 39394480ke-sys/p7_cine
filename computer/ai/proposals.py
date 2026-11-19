@@ -7,18 +7,18 @@ from uuid import uuid4
 from shared.contracts import (ArmProposal, CommandType, LocalEvent, ProposalExecution,
                               ProposalPreview)
 
-CONFIRM = {"enable", "disable", "gravity_comp_on", "gravity_comp_off", "start", "resume", "calibrate_payload", "ack_fault"}
+CONFIRM = {"enable", "disable", "gravity_comp_on", "gravity_comp_off", "start", "resume", "calibrate_payload", "ack_fault", "move_to_keypose"}
 TITLES = {"acquire_control": "获取控制权", "release_control": "释放控制权", "enable": "使能机械臂",
           "disable": "回零并失能", "gravity_comp_on": "开启手推", "gravity_comp_off": "关闭手推",
           "set_camera": "切换相机", "save_keypose": "保存关键姿态", "upload": "下发轨迹",
           "start": "开始播放", "pause": "暂停", "resume": "继续播放", "abort": "中止",
-          "ack_fault": "确认故障", "calibrate_payload": "校准相机负载"}
+          "ack_fault": "确认故障", "calibrate_payload": "校准相机负载", "move_to_keypose": "前往关键姿态"}
 STATES = {"enable": {"DISABLED"}, "disable": {"HOLD"}, "gravity_comp_on": {"HOLD"},
           "gravity_comp_off": {"GRAVITY_COMP"}, "set_camera": {"DISABLED", "HOLD"},
           "save_keypose": {"HOLD", "GRAVITY_COMP"}, "upload": {"HOLD"}, "start": {"HOLD"},
-          "pause": {"RUNNING", "PARKING", "MOVING_TO_START", "CALIBRATING"},
+          "pause": {"RUNNING", "PARKING", "MOVING_TO_START", "MOVING_TO_POSE", "CALIBRATING"},
           "resume": {"PAUSED"}, "abort": {"PAUSED", "CALIBRATING"}, "ack_fault": {"FAULT"},
-          "calibrate_payload": {"HOLD"}}
+          "calibrate_payload": {"HOLD"}, "move_to_keypose": {"HOLD"}}
 FINAL = {"executed", "failed", "cancelled", "expired"}
 
 
@@ -73,6 +73,14 @@ class Proposals:
                 raise ValueError("只能校准当前挂载的相机")
         if kind == "save_keypose" and not (keypose_name and keypose_name.strip()):
             raise ValueError("请填写关键姿态名字 keypose_name")
+        if kind == "move_to_keypose":
+            if not (keypose_name and keypose_name.strip()):
+                raise ValueError("请填写关键姿态名字 keypose_name")
+            matches = [p for p in self.service.store.keyposes() if p.name == keypose_name]
+            if not matches:
+                raise ValueError(f"找不到关键姿态「{keypose_name}」")
+            if len(matches) > 1:
+                raise ValueError(f"关键姿态「{keypose_name}」重名，请先重命名")
         trajectory = None
         preview = None
         pid = None

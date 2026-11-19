@@ -96,7 +96,7 @@ h2{font-size:17px;margin:0 0 14px}
 <script>
 const el=id=>document.getElementById(id);
 const NAMES={rdk:'RDK X5',pi:'树莓派'};
-const ENABLED=['HOLD','GRAVITY_COMP','TELEOP','MOVING_TO_START','PARKING','CALIBRATING','RUNNING','PAUSED'];
+const ENABLED=['HOLD','GRAVITY_COMP','TELEOP','MOVING_TO_START','MOVING_TO_POSE','PARKING','CALIBRATING','RUNNING','PAUSED'];
 const act=name=>{
   if(document.body.classList.contains('busy')||!window.pywebview)return;
   if(name==='sync'){el('sync').classList.add('syncing');window.progress('正在处理…')}

@@ -74,14 +74,21 @@ def check_trajectory(
                 joint=names[j],
             )
 
+    return check_workspace(q, config, camera, arm, dt)
+
+
+def check_workspace(q, config: RobotConfig, camera: CameraProfile, arm: ArmModel,
+                    dt: float | None = None) -> Violation | None:
+    """Optical-centre height, using the currently mounted camera."""
     z_min = config.workspace.z_min
     for i, qi in enumerate(q):
         z = arm.camera_se3(qi, camera).translation[2]
         if z < z_min:
             return Violation(
                 ErrorCode.WORKSPACE,
-                f"t={i * dt:.3f}s 相机光心高度 {z:.3f} m，低于下限 {z_min:.3f} m",
-                time=i * dt,
+                (f"t={i * dt:.3f}s " if dt is not None else f"路径采样点 {i}：")
+                + f"相机光心高度 {z:.3f} m，低于下限 {z_min:.3f} m",
+                time=i * dt if dt is not None else None,
             )
     return None
 

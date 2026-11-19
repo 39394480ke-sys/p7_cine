@@ -28,6 +28,7 @@ class CommandType(StrEnum):
     ABORT = "abort"
     ACK_FAULT = "ack_fault"
     SAVE_KEYPOSE = "save_keypose"
+    MOVE_TO_KEYPOSE = "move_to_keypose"
 
 
 class CameraNamePayload(Contract):
@@ -40,12 +41,17 @@ class SaveKeyposePayload(Contract):
     name: str
 
 
+class MoveToKeyposePayload(Contract):
+    id: str
+
+
 # Commands that carry a payload, and its type. Every other command has no payload.
 PAYLOAD_TYPES: dict[CommandType, type[Contract]] = {
     CommandType.SET_CAMERA: CameraNamePayload,
     CommandType.CALIBRATE_PAYLOAD: CameraNamePayload,
     CommandType.UPLOAD: Trajectory,
     CommandType.SAVE_KEYPOSE: SaveKeyposePayload,
+    CommandType.MOVE_TO_KEYPOSE: MoveToKeyposePayload,
 }
 
 

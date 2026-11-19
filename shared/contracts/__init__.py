@@ -8,6 +8,7 @@ from .command import (
     CommandResult,
     CommandType,
     SaveKeyposePayload,
+    MoveToKeyposePayload,
 )
 from .common import IDENTITY_POSE, CameraRef, Contract, Joints6, Pose, Quat, Vec3
 from .driver import JointCommand, JointState
