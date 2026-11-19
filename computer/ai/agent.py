@@ -155,7 +155,7 @@ class Assistant:
             summaries = [p.title + "：" + p.status + ("，" + p.message if p.message else "") for p in history.proposals[-20:]]
             if summaries:
                 messages[0]["content"] += "\n已有提案摘要：\n" + "\n".join(summaries)
-            for _ in range(16):
+            for _ in range(30):
                 if not self._live(tid):
                     return
                 calls += 1
@@ -198,7 +198,7 @@ class Assistant:
                         return
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": self._redact(json.dumps(result, ensure_ascii=False, default=str))})
-            raise AgentError("AI 服务出错：已达到每轮 16 次模型调用上限")
+            raise AgentError("AI 服务出错：已达到每轮 30 次模型调用上限")
         except Exception as exc:
             if self._live(tid):
                 text = str(exc) if isinstance(exc, AgentError) else "AI 服务出错：无法完成本轮请求"
