@@ -8,6 +8,7 @@ function ActionIcon({ kind }: { kind: ArmProposal["kind"] }) {
     : kind === "start" || kind === "resume" ? "m7 4 13 8-13 8Z"
     : kind === "abort" ? "M5 5h14v14H5Z"
     : kind === "set_camera" || kind === "save_keypose" || kind === "calibrate_payload" ? "M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0"
+    : kind === "move_to_joints" || kind === "move_to_keypose" ? "M3 17h5l4-10 5 6h4M14 4l5 1-1 5"
     : kind === "upload" ? "M12 16V3m-5 5 5-5 5 5M4 14v7h16v-7"
     : kind === "ack_fault" ? "m12 3 10 18H2ZM12 9v5m0 3v1"
     : "M8 12V5a2 2 0 0 1 4 0v7-9a2 2 0 0 1 4 0v9-6a2 2 0 0 1 4 0v10c0 4-3 6-7 6-3 0-4-2-6-5l-4-5a2 2 0 0 1 3-2l2 2Z";
@@ -22,7 +23,13 @@ export function ProposalCard({ proposal: p }: { proposal: ArmProposal }) {
       <span className="ai-action-icon"><ActionIcon kind={p.kind} /></span>
       <div className="ai-proposal-body">
         <strong>{p.title}</strong>
-        {p.preview && <div className="ai-proposal-info">
+        {p.move_preview && <div className="ai-proposal-info">
+          <span title={p.move_preview.joint_deltas.map((v, i) => `J${i + 1} ${(v * 180 / Math.PI).toFixed(1)}°`).join(" · ")}>
+            最大转角 {(p.move_preview.max_angle * 180 / Math.PI).toFixed(1)}°
+          </span>
+          <span className="checked">限位 · 高度 · 碰撞已检查</span>
+        </div>}
+        {p.preview && !p.move_preview && <div className="ai-proposal-info">
           {p.preview.duration != null && <span><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 4v4l3 2" /></svg>{p.preview.duration.toFixed(1)} s</span>}
           {p.preview.ok != null && <span className={p.preview.ok ? "checked" : "issues"}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1 6 3v4c0 3-6 7-6 7S2 11 2 8V4Zm-3 7 2 2 4-4" /></svg>{p.preview.ok ? "已检查" : p.preview.issues?.join("；")}</span>}
           {p.preview.message && p.preview.ok == null && <span>{p.preview.message}</span>}

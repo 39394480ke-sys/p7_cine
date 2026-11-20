@@ -15,10 +15,12 @@ export function proposalProblem(p: ArmProposal): string | null {
   if (st.robot_config_version !== old.robot_config_version) return "机械臂配置版本已变化";
   if (st.camera.name !== old.camera.name || st.camera.version !== old.camera.version) return "相机或版本已变化";
   if (st.owner !== old.owner) return "控制权已变化";
-  if (p.kind === "move_to_keypose") {
-    const matches = s.keyposes.filter(k => k.name === p.keypose_name);
-    if (!matches.length) return `找不到关键姿态「${p.keypose_name}」`;
-    if (matches.length > 1) return `关键姿态「${p.keypose_name}」重名，请先重命名`;
+  if (p.kind === "move_to_keypose" || p.kind === "move_to_joints") {
+    const tolerance = p.preview?.start_tolerance;
+    if (!p.target_q || !p.move_preview || tolerance == null) return "移动预览已缺失，请重新提出移动";
+    const changed = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i]))) > tolerance;
+    if (changed(st.q, old.q) || changed(st.q_cmd, old.q_cmd)) return "机械臂关节角已变化，请重新检查移动路径";
+    if (p.kind === "move_to_keypose" && !p.keypose_id) return "缺少关键姿态 id，请重新提出移动";
   }
   if (p.kind === "start") {
     if (st.traj_id !== old.traj_id) return "已上传轨迹已变化";
@@ -31,7 +33,7 @@ export function proposalProblem(p: ArmProposal): string | null {
   const allowed: Record<ArmProposal["kind"], boolean> = {
     acquire_control: g.online && g.control !== "other", release_control: g.mine,
     enable: g.enable, disable: g.disable, gravity_comp_on: g.handOn, gravity_comp_off: g.handOff,
-    move_to_keypose: g.gotoKeypose, set_camera: g.setCamera, save_keypose: g.saveKeypose, upload: g.upload, start: g.start,
+    move_to_keypose: g.gotoKeypose, move_to_joints: g.gotoJoints, set_camera: g.setCamera, save_keypose: g.saveKeypose, upload: g.upload, start: g.start,
     pause: g.pause || !!g.stop, resume: g.resume, abort: g.abort || (g.mine && st.state === "CALIBRATING"),
     ack_fault: g.ackFault, calibrate_payload: g.calibrate,
   };
@@ -67,7 +69,8 @@ export async function executeProposal(p: ArmProposal, confirmed = false): Promis
     if (reason) { await report(p.id, { client_id, status: "expired", message: reason }); return; }
     const payload = p.kind === "upload" ? execution.trajectory as unknown as Record<string, unknown>
       : p.kind === "set_camera" || p.kind === "calibrate_payload" ? { name: p.camera }
-      : p.kind === "move_to_keypose" ? { id: useStore.getState().keyposes.find(k => k.name === execution.proposal.keypose_name)!.id }
+      : p.kind === "move_to_keypose" ? { id: execution.proposal.keypose_id }
+      : p.kind === "move_to_joints" ? { q: execution.proposal.target_q }
       : p.kind === "save_keypose" ? { name: p.keypose_name } : undefined;
     const result = await run(p.kind, payload, p.id);
     await report(p.id, { client_id, status: result.ok ? "executed" : "failed", message: result.message, result });
@@ -108,4 +111,13 @@ export function startProposals(): () => void {
   }, 2000);
   pump();
   return () => { offChat(); offStore(); clearInterval(timer); };
+}
+
+
+// Latest pending movement takes priority over the manual keypose/playhead preview.
+export function proposalGhostQ(): number[] | null {
+  const cards = useChat.getState().history.proposals ?? [];
+  const p = [...cards].reverse().find(p => p.status === "pending" && p.needs_confirm
+    && p.target_q && p.move_preview && Date.now() - Date.parse(p.created_at) < 300000);
+  return p?.target_q ?? null;
 }

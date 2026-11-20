@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import model_validator
 
-from .common import Contract
+from .common import Contract, Joints6
 from .errors import ErrorCode
 from .trajectory import Trajectory
 
@@ -29,6 +29,7 @@ class CommandType(StrEnum):
     ACK_FAULT = "ack_fault"
     SAVE_KEYPOSE = "save_keypose"
     MOVE_TO_KEYPOSE = "move_to_keypose"
+    MOVE_TO_JOINTS = "move_to_joints"
 
 
 class CameraNamePayload(Contract):
@@ -45,6 +46,17 @@ class MoveToKeyposePayload(Contract):
     id: str
 
 
+class MoveToJointsPayload(Contract):
+    q: Joints6
+
+    @model_validator(mode="after")
+    def _finite(self):
+        import math
+        if not all(math.isfinite(v) for v in self.q):
+            raise ValueError("关节角必须为有限数值，单位弧度")
+        return self
+
+
 # Commands that carry a payload, and its type. Every other command has no payload.
 PAYLOAD_TYPES: dict[CommandType, type[Contract]] = {
     CommandType.SET_CAMERA: CameraNamePayload,
@@ -52,6 +64,7 @@ PAYLOAD_TYPES: dict[CommandType, type[Contract]] = {
     CommandType.UPLOAD: Trajectory,
     CommandType.SAVE_KEYPOSE: SaveKeyposePayload,
     CommandType.MOVE_TO_KEYPOSE: MoveToKeyposePayload,
+    CommandType.MOVE_TO_JOINTS: MoveToJointsPayload,
 }
 
 

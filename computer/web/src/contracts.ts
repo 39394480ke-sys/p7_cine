@@ -16,7 +16,8 @@ export type CommandType =
   | "abort"
   | "ack_fault"
   | "save_keypose"
-  | "move_to_keypose";
+  | "move_to_keypose"
+  | "move_to_joints";
 export type RobotState =
   | "DISCONNECTED"
   | "DISABLED"
@@ -82,6 +83,8 @@ export interface Contracts {
   Issue?: Issue;
   KeyPose?: KeyPose;
   LocalEvent?: LocalEvent;
+  MovePreview?: MovePreview;
+  MoveToJointsPayload?: MoveToJointsPayload;
   MoveToKeyposePayload?: MoveToKeyposePayload;
   Node?: Node;
   NodeSolution?: NodeSolution;
@@ -119,6 +122,9 @@ export interface ArmProposal {
   kind: CommandType;
   camera?: string | null;
   keypose_name?: string | null;
+  keypose_id?: string | null;
+  target_q?: [number, number, number, number, number, number] | null;
+  move_preview?: MovePreview | null;
   project_id?: string | null;
   title: string;
   needs_confirm: boolean;
@@ -129,6 +135,35 @@ export interface ArmProposal {
   message?: string;
   result?: CommandResult | null;
   executor_client_id?: string | null;
+}
+export interface MovePreview {
+  /**
+   * @minItems 6
+   * @maxItems 6
+   */
+  joint_deltas: [number, number, number, number, number, number];
+  max_angle: number;
+  limits_ok: boolean;
+  height_ok: boolean;
+  collision_ok: boolean;
+  target_pose?: Pose | null;
+}
+export interface Pose {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  pos: [number, number, number];
+  quat: Quat;
+}
+/**
+ * Orientation as a quaternion with named fields, so the order cannot be mixed up.
+ */
+export interface Quat {
+  w: number;
+  x: number;
+  y: number;
+  z: number;
 }
 export interface ProposalPreview {
   message?: string;
@@ -160,23 +195,6 @@ export interface RobotStatus {
   fault?: Fault | null;
   robot_config_version: number;
   camera: CameraRef;
-}
-export interface Pose {
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  pos: [number, number, number];
-  quat: Quat;
-}
-/**
- * Orientation as a quaternion with named fields, so the order cannot be mixed up.
- */
-export interface Quat {
-  w: number;
-  x: number;
-  y: number;
-  z: number;
 }
 export interface CalibProgress {
   done: number;
@@ -372,6 +390,13 @@ export interface Node {
    * @maxItems 2
    */
   canvas_xy?: [number, number];
+}
+export interface MoveToJointsPayload {
+  /**
+   * @minItems 6
+   * @maxItems 6
+   */
+  q: [number, number, number, number, number, number];
 }
 export interface MoveToKeyposePayload {
   id: string;

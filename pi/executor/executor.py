@@ -182,7 +182,7 @@ class Executor:
         except Rejected as exc:
             return CommandResult(request_id=cmd.request_id, ok=False, error_code=exc.code, message=exc.message)
 
-    def move_to_keypose(self, client_id: str, q) -> None:
+    def move_to(self, client_id: str, q) -> None:
         """Validate a joint-space move from the holding target. Raises Rejected."""
         with self.lock:
             self._need_owner(client_id)

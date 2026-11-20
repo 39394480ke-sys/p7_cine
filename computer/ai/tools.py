@@ -416,3 +416,21 @@ class AITools:
     def open_project(self, project: str) -> dict:
         """按名字/id让发起本轮消息的网页打开工程并切到编排页；无轮次时通知所有网页。"""
         return self.service.proposals.open_project(self, project)
+
+    @tool
+    def propose_move(self, keypose: str | None = None, project: str | None = None,
+                     node: str | None = None, q: list[float] | None = None) -> dict:
+        """提出移动确认卡片：关键姿态名/id、工程名/id+节点名/id、6个关节角q（弧度）三选一。HOLD下检查整条路径，通过后等用户确认，不预计时间。"""
+        return self.service.proposals.move(self, keypose, project, node, q)
+
+    @tool
+    def propose_camera_nudge(self, dx: float = 0, dy: float = 0, dz: float = 0,
+                             yaw: float = 0, pitch: float = 0, roll: float = 0) -> dict:
+        """提出相机微调确认卡片。相机局部X右/Y下/Z前，dx/dy/dz单位米；yaw绕Y、pitch绕X、roll绕Z，按内禀Y-X-Z顺序，单位弧度。不设幅度上限；IK和整条关节路径检查通过才出卡片。"""
+        return self.service.proposals.nudge(self, dx, dy, dz, yaw, pitch, roll)
+
+    @tool
+    def propose_aim(self, project: str | None = None, target: str | None = None,
+                    pos: list[float] | None = None) -> dict:
+        """提出对准目标的确认卡片。工程名/id+目标点名/id，或pos底座坐标[x,y,z]（米）二选一；光心位置不变，光轴对准目标，横滚保持水平，检查通过才出卡片。"""
+        return self.service.proposals.aim(self, project, target, pos)

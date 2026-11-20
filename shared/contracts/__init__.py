@@ -30,3 +30,6 @@ from .proposal import ArmProposal, ProposalPreview, ProposalClaim, ProposalRepor
 from .chat import ChatArchive
 
 from .agent import AISettings, BrainInfo
+
+from .command import MoveToJointsPayload
+from .proposal import MovePreview

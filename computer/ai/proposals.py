@@ -3,22 +3,25 @@ from datetime import datetime, timezone
 import math
 import time
 from uuid import uuid4
+from fastapi import HTTPException
 
 from shared.contracts import (ArmProposal, CommandType, LocalEvent, ProposalExecution,
-                              ProposalPreview)
+                              ProposalPreview, KeyPose)
+from shared.validation import ArmModel
+from shared.planner import moves
 
-CONFIRM = {"enable", "disable", "gravity_comp_on", "gravity_comp_off", "start", "resume", "calibrate_payload", "ack_fault", "move_to_keypose"}
+CONFIRM = {"enable", "disable", "gravity_comp_on", "gravity_comp_off", "start", "resume", "calibrate_payload", "ack_fault", "move_to_keypose", "move_to_joints"}
 TITLES = {"acquire_control": "获取控制权", "release_control": "释放控制权", "enable": "使能机械臂",
           "disable": "回零并失能", "gravity_comp_on": "开启手推", "gravity_comp_off": "关闭手推",
           "set_camera": "切换相机", "save_keypose": "保存关键姿态", "upload": "下发轨迹",
           "start": "开始播放", "pause": "暂停", "resume": "继续播放", "abort": "中止",
-          "ack_fault": "确认故障", "calibrate_payload": "校准相机负载", "move_to_keypose": "前往关键姿态"}
+          "ack_fault": "确认故障", "calibrate_payload": "校准相机负载", "move_to_keypose": "前往关键姿态", "move_to_joints": "移到关节角"}
 STATES = {"enable": {"DISABLED"}, "disable": {"HOLD"}, "gravity_comp_on": {"HOLD"},
           "gravity_comp_off": {"GRAVITY_COMP"}, "set_camera": {"DISABLED", "HOLD"},
           "save_keypose": {"HOLD", "GRAVITY_COMP"}, "upload": {"HOLD"}, "start": {"HOLD"},
           "pause": {"RUNNING", "PARKING", "MOVING_TO_START", "MOVING_TO_POSE", "CALIBRATING"},
           "resume": {"PAUSED"}, "abort": {"PAUSED", "CALIBRATING"}, "ack_fault": {"FAULT"},
-          "calibrate_payload": {"HOLD"}, "move_to_keypose": {"HOLD"}}
+          "calibrate_payload": {"HOLD"}, "move_to_keypose": {"HOLD"}, "move_to_joints": {"HOLD"}}
 FINAL = {"executed", "failed", "cancelled", "expired"}
 
 
@@ -53,6 +56,10 @@ class Proposals:
             kind = CommandType(kind)
         except ValueError:
             raise ValueError("未知操作，请使用工具列出的机械臂按钮名称")
+        if kind == "move_to_keypose":
+            return self.move(api, keypose=keypose_name)
+        if kind == "move_to_joints":
+            raise ValueError("请用 propose_move 指定目标关节角或工程节点")
         st = api._status()
         if kind != "acquire_control" and not st.owner:
             raise ValueError("还没有网页持有控制权，请先提出 acquire_control")
@@ -73,14 +80,6 @@ class Proposals:
                 raise ValueError("只能校准当前挂载的相机")
         if kind == "save_keypose" and not (keypose_name and keypose_name.strip()):
             raise ValueError("请填写关键姿态名字 keypose_name")
-        if kind == "move_to_keypose":
-            if not (keypose_name and keypose_name.strip()):
-                raise ValueError("请填写关键姿态名字 keypose_name")
-            matches = [p for p in self.service.store.keyposes() if p.name == keypose_name]
-            if not matches:
-                raise ValueError(f"找不到关键姿态「{keypose_name}」")
-            if len(matches) > 1:
-                raise ValueError(f"关键姿态「{keypose_name}」重名，请先重命名")
         trajectory = None
         preview = None
         pid = None
@@ -125,12 +124,88 @@ class Proposals:
                 raise ValueError("没有控制权持有者，也没有发起本轮消息的网页；请先从网页发消息再获取控制权")
             proposal = ArmProposal(id=str(uuid4()), turn_id=tid, created_at=datetime.now(timezone.utc), kind=kind,
                 camera=camera, keypose_name=keypose_name, project_id=pid, title=title,
-                needs_confirm=kind in CONFIRM, preview=preview, snapshot=st, target_client_id=target)
+                needs_confirm=kind in CONFIRM, preview=preview, snapshot=st.model_copy(deep=True), target_client_id=target)
             self.chat.history.proposals.append(proposal)
             if trajectory:
                 self.chat.history.trajectories[proposal.id] = trajectory
             self._changed()
             return proposal.model_dump(mode="json")
+
+    def _move_state(self, api):
+        st = api._status()
+        if st.state != "HOLD" or not st.owner:
+            raise ValueError("移动需要已使能并处于保持（HOLD），且有网页持有控制权")
+        config = self.service.store.robot_config()
+        camera = self.service.store.camera(st.camera.name)
+        if config.version != st.robot_config_version or camera.version != st.camera.version:
+            raise ValueError("本机配置或相机版本与主控板不一致，请先同步")
+        return st, camera, ArmModel(config)
+
+    def _keypose(self, api, ref):
+        from .tools import resolve
+        # Controller library is authoritative; never move to stale cached q.
+        poses = [KeyPose.model_validate(p) for p in self.service.pi_get("/api/keyposes")]
+        return resolve(poses, ref, "关键姿态")
+
+    def _move_card(self, st, camera, arm, q, title, keypose=None, project_id=None):
+        q = moves.pull_in(q, arm.config).tolist()
+        preview = moves.check_move(arm, camera, st.q, q)
+        # Executor starts from the hold target; also check that actual commanded path.
+        moves.check_move(arm, camera, st.q_cmd, q)
+        with self.chat.condition:
+            p = ArmProposal(id=str(uuid4()), turn_id=self.chat.current_turn_id(),
+                created_at=datetime.now(timezone.utc), kind="move_to_keypose" if keypose else "move_to_joints",
+                keypose_id=keypose.id if keypose else None, keypose_name=keypose.name if keypose else None,
+                project_id=project_id, target_q=q, move_preview=preview, title=title, needs_confirm=True,
+                preview=ProposalPreview(ok=True, message="限位、高度、碰撞已检查",
+                    start_q=st.q, start_tolerance=arm.config.start_tolerance),
+                snapshot=st.model_copy(deep=True), target_client_id=st.owner)
+            self.chat.history.proposals.append(p)
+            self._changed()
+            return p.model_dump(mode="json")
+
+    def move(self, api, keypose=None, project=None, node=None, q=None):
+        from .tools import resolve
+        if sum((keypose is not None, node is not None, q is not None)) != 1 or (project is not None) != (node is not None):
+            raise ValueError("请选择关键姿态、工程+节点、6 个关节角中的一种")
+        st, camera, arm = self._move_state(api)
+        kp, pid = None, None
+        if keypose is not None:
+            kp = self._keypose(api, keypose)
+            target = moves.target_joints(keypose=kp)
+            title = f"移到「{kp.name}」"
+        elif node is not None:
+            p = api._project(project)
+            n = resolve(p.nodes, node, "节点")
+            pid = p.id
+            target = moves.target_joints(node=n)
+            title = f"移到「{p.name} / {n.name}」"
+        else:
+            target = moves.target_joints(q=q)
+            title = "移到指定关节角"
+        return self._move_card(st, camera, arm, target, title, kp, pid)
+
+    def nudge(self, api, dx, dy, dz, yaw, pitch, roll):
+        st, camera, arm = self._move_state(api)
+        q = moves.nudge_camera(arm, camera, st.q, dx, dy, dz, yaw, pitch, roll)
+        parts = [f"{label} {value*scale:+.1f}{unit}" for label,value,scale,unit in
+                 (("X",dx,100,"cm"),("Y",dy,100,"cm"),("Z",dz,100,"cm"),
+                  ("yaw",yaw,180/math.pi,"°"),("pitch",pitch,180/math.pi,"°"),("roll",roll,180/math.pi,"°")) if value]
+        return self._move_card(st, camera, arm, q, "微调相机 " + " · ".join(parts))
+
+    def aim(self, api, project=None, target=None, pos=None):
+        from .tools import resolve
+        if (pos is not None) == (target is not None) or (project is not None) != (target is not None):
+            raise ValueError("请选择工程+目标点或底座坐标 pos 中的一种")
+        st, camera, arm = self._move_state(api)
+        pid = None
+        title = "对准指定目标点"
+        if target is not None:
+            p = api._project(project)
+            t = resolve(p.targets, target, "目标点")
+            pos, pid, title = t.pos, p.id, f"对准「{t.name}」"
+        q = moves.aim_camera(arm, camera, st.q, pos)
+        return self._move_card(st, camera, arm, q, title, project_id=pid)
 
     def list(self, limit=10):
         self.expire()
@@ -169,6 +244,23 @@ class Proposals:
                 if tolerance is None or ((max(abs(a-b) for a,b in zip(st.q_cmd,q)) > tolerance)
                         != (max(abs(a-b) for a,b in zip(p.snapshot.q_cmd,q)) > tolerance)):
                     reason = "保持位置已变化，请重新确认起点预览"
+            if not reason and p.kind in {"move_to_keypose", "move_to_joints"}:
+                tolerance = p.preview.start_tolerance if p.preview else None
+                if p.target_q is None or tolerance is None:
+                    reason = "移动预览已缺失，请重新提出移动"
+                elif max(abs(a-b) for a,b in zip(st.q,p.snapshot.q)) > tolerance or max(abs(a-b) for a,b in zip(st.q_cmd,p.snapshot.q_cmd)) > tolerance:
+                    reason = "机械臂关节角已变化，请重新检查移动路径"
+                elif p.kind == "move_to_keypose":
+                    # Only a pending keypose claim reaches here; list/expire never poll the board.
+                    try:
+                        poses = [KeyPose.model_validate(k) for k in self.service.pi_get("/api/keyposes")]
+                    except (HTTPException, OSError):
+                        reason = "连不上主控板，无法复核关键姿态，请重新提出移动"
+                    else:
+                        kp = next((k for k in poses if k.id == p.keypose_id), None)
+                        config = self.service.store.robot_config()
+                        if kp is None or moves.pull_in(kp.q, config).tolist() != p.target_q:
+                            reason = "关键姿态已删除或改变，请重新提出移动"
             if reason:
                 p.status,p.message = "expired",reason
                 self._changed()

@@ -42,6 +42,7 @@ export interface Gates {
   setCamera: boolean;
   saveKeypose: boolean;
   gotoKeypose: boolean;
+  gotoJoints: boolean;
   calibrate: boolean; // calibrate_payload
   upload: boolean;
   start: boolean;
@@ -102,6 +103,7 @@ export function gates(
     setCamera: s("DISABLED", "HOLD"),
     saveKeypose: s("HOLD", "GRAVITY_COMP"),
     gotoKeypose: s("HOLD"),
+    gotoJoints: s("HOLD"),
     calibrate: s("HOLD"),
     upload: s("HOLD"),
     start: s("HOLD") && !!status?.traj_id,

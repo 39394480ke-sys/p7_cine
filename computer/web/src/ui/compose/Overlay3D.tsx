@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
 import URDFLoader, { type URDFRobot } from "urdf-loader";
 import { trajectoryAt, useCompose } from "../../logic/compose";
+import { proposalGhostQ } from "../../logic/proposals";
 import { useStore } from "../../logic/store";
 
 const URDF_URL = "/static/robot/urdf/ReBot_Arm_DM_custom_cine.urdf";
@@ -38,7 +39,7 @@ function Ghost() {
   useFrame(() => {
     if (!robot) return;
     const { ghostQ, playhead } = useCompose.getState();
-    const q = ghostQ ?? (playhead !== null && useStore.getState().tab === "compose" ? trajectoryAt(playhead) : null);
+    const q = proposalGhostQ() ?? ghostQ ?? (playhead !== null && useStore.getState().tab === "compose" ? trajectoryAt(playhead) : null);
     robot.visible = !!q;
     if (q) for (let i = 0; i < 6; i++) robot.setJointValue(`joint${i + 1}`, q[i]);
   });

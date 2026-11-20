@@ -169,13 +169,16 @@ def create_app(driver_name: str) -> FastAPI:
                 executor.set_camera(client_id, profile)
                 store.set_active_camera(profile.name)
                 return CommandResult(request_id=cmd.request_id, ok=True)
+            if cmd.type == CommandType.MOVE_TO_JOINTS:
+                executor.move_to(client_id, cmd.payload.q)
+                return CommandResult(request_id=cmd.request_id, ok=True)
             if cmd.type == CommandType.MOVE_TO_KEYPOSE:
                 executor.check_owner(client_id)
                 try:
                     keypose = store.keypose(cmd.payload.id)
                 except (KeyError, ValueError):
                     return fail(None, f"关键姿态库里没有 {cmd.payload.id}")
-                executor.move_to_keypose(client_id, keypose.q)
+                executor.move_to(client_id, keypose.q)
                 return CommandResult(request_id=cmd.request_id, ok=True)
             if cmd.type == CommandType.SAVE_KEYPOSE:
                 q, pose, camera = executor.keypose_snapshot(client_id)
