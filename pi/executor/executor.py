@@ -82,6 +82,7 @@ class Executor:
         self.move_target: np.ndarray | None = None
         self.teleop_cmd: TeleopCmd | None = None
         self.teleop_recv = 0.0
+        self.teleop_lost = False  # control channel lost or released: the next teleop cycle stops, locked
         self.q_meas = np.zeros(6)
         self.hold_q = np.zeros(6)
         self.q_cmd = np.zeros(6)
@@ -272,6 +273,7 @@ class Executor:
         with self.lock:
             if client_id == self.owner and self.owner_lost_at is None:
                 self.owner_lost_at = time.monotonic()
+                self._drop_teleop()  # at once: a quick reconnect must not keep the old input
                 log.warning("控制权持有者断线")
 
     # ── commands ────────────────────────────────────────────────────────
@@ -290,7 +292,7 @@ class Executor:
             if not self._releasable():
                 raise self._release_refused()
             self.owner = None
-            self.teleop_cmd = None
+            self._drop_teleop()
         elif t == CommandType.ENABLE:
             self._need_state(S.DISABLED)
             if not self.driver.is_sim and not self.config.calibrated:
@@ -462,9 +464,14 @@ class Executor:
 
     def _cycle_teleop(self) -> JointCommand:
         cmd = self.teleop_cmd
-        fresh = cmd is not None and cmd.deadman and time.monotonic() - self.teleop_recv <= self.config.teleop_timeout
+        recent = cmd is not None and time.monotonic() - self.teleop_recv <= self.config.teleop_timeout
+        fresh = recent and cmd.deadman
         m = self.motion
-        dq, ready = self.teleop_ctl.joint_velocity(m.q, m.dq, cmd if fresh else None)
+        lost, self.teleop_lost = self.teleop_lost, False
+        # a stop for a timeout, a lost control channel or released control is locked: it runs to
+        # rest, a quick reconnect or a late packet cannot undo it
+        dq, ready = self.teleop_ctl.joint_velocity(m.q, m.dq, cmd if fresh else None, ddq=m.ddq,
+                                                   lost=lost, locked=not recent)
         if ready:  # cartesian modes: the IK already limited speed and acceleration
             q_min, q_max = np.asarray(self.config.q_min), np.asarray(self.config.q_max)
             q = m.q + dq * self.period
@@ -818,7 +825,15 @@ class Executor:
         self.arm, self.check_arm, self.teleop_ctl, self.motion = arm, check_arm, teleop_ctl, motion
         self._restart_settle()  # a new payload changes the torque
 
+    def _drop_teleop(self) -> None:
+        """The owner's control channel is gone or control was released: drop the input, and a
+        running teleop stops, locked (it runs to rest, later packets cannot undo it)."""
+        self.teleop_cmd = None
+        if self.state == S.TELEOP:
+            self.teleop_lost = True
+
     def _hold(self, q) -> None:
+        self.teleop_lost = False
         self._rate_job = None
         self.hold_q = np.asarray(q, dtype=float).copy()
         self.motion.reset(self.hold_q)
