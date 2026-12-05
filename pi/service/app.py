@@ -186,7 +186,10 @@ def create_app(driver_name: str) -> FastAPI:
                 return CommandResult(request_id=cmd.request_id, ok=True)
             if cmd.type == CommandType.SAVE_KEYPOSE:
                 q, pose, camera = executor.keypose_snapshot(client_id, conn)
-                kp = KeyPose(id=str(uuid.uuid4()), name=cmd.payload.name, q=q, pose=pose, camera=camera)
+                kp = KeyPose(
+                    id=str(uuid.uuid4()), name=cmd.payload.name, q=q, pose=pose,
+                    camera=camera, thumb=cmd.payload.thumb,
+                )
                 store.save_keypose(kp)
                 return CommandResult(request_id=cmd.request_id, ok=True, data={"id": kp.id})
             if cmd.type == CommandType.CALIBRATE_PAYLOAD:
