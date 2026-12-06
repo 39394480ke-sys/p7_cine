@@ -1,0 +1,18 @@
+{
+  "host": "192.168.25.201",
+  "port": 50071,
+  "motion_enabled": false,
+  "control_hz": 50,
+  "input_timeout_s": 0.15,
+  "rpc_timeout_ms": 200,
+  "joint_speed": [0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3],
+  "efforts": [8, 8, 8, 8, 8, 8, 8],
+  "linear_speed": 0.02,
+  "angular_speed": 0.15,
+  "linear_acceleration": 0.1,
+  "angular_acceleration": 0.5,
+  "max_position_lead": 0.01,
+  "max_rotation_lead": 0.1,
+  "session_translation_limit": 0.05,
+  "session_rotation_limit": 0.35
+}

@@ -118,3 +118,20 @@ AI 操作提案由 `computer/ai/proposals.py` 管理，约定在 `shared/contrac
 内置助手在 `computer/ai/agent.py`：key 放 `data/computer/ai_secrets.json` 的 `deepseek_api_key`，或环境变量 `DEEPSEEK_API_KEY`（优先）。不输出密钥。模型、brain 和 base_url 在 `data/computer/ai_settings.json` 修改，重启 Mac 服务生效；有 key 默认 deepseek，无 key 强制 relay。工具函数和参数目录由 `computer/ai/registry.py` 统一提供给 MCP 和内置助手。只读 `GET /api/ai/brain` 返回 brain、model、has_key。
 
 第 4 步移动工具复用 shared/planner/moves.py 做目标运动学和路径检查。约定增加 MoveToJointsPayload、MovePreview、移动目标与关键姿态 id；主控板 move_to_joints 与 move_to_keypose 共用 Executor.move_to，网页确认后执行，Mac 不发命令。
+
+
+## P7 迁移第一阶段（2026-12-06）
+
+用户已确认以其验证过的 P7 键盘程序生成 SDK 封装与手柄遥控模块。本阶段使用独立入口 `python -m pi.service.p7`，详细约定见 `docs/p7/README.md`。这条路径不使用 motorbridge，也不把 P7 适配器注册成旧的六电机 Driver。
+
+- `pi/driver/p7`：只调用官方 SDK 1.2.8 与 `shared/contracts/p7.py` 中的类型。
+- `pi/executor/p7_teleop.py`：依赖 `pi/driver/p7`、`shared/contracts`、NumPy/SciPy；只处理基座坐标的笛卡尔输入。
+- `pi/service/p7.py`：通过 P7 执行器提供 `/p7/ws`、`/p7/status`；不直接调用驱动。
+- `shared/contracts/p7.py`：新增 P7Config / P7Pose / P7Snapshot / P7TeleopStatus / P7Action，字段以该文件为准。七轴状态与旧 RobotStatus 分开，不更改旧协议。
+- 输入复用既有 TeleopCmd 的六个末端方向。joint、camera、target_lock 暂不支持并明确拒绝；不能把所有六维量机械替换成七维。
+- 当前 `.[p7]` 为独立依赖组。配置示例只在仓库根目录启动时读取；运行时配置放 data/pi，不进 git。
+- 新路径启动只读，motion_enabled 默认为 false；该开关只代表操作者允许新路径运动，不代表完成机械臂或手眼标定。
+- 原完整摄影 UI、URDF/仿真、轨迹、相机光心坐标与负载校准尚未迁移。后续要修改公共六轴约定时，仍必须一次更新全部调用方及生成的前端类型。
+- `examples/p7/gamepad.html` 是独立验证入口，非正式摄影界面的替换。只支持浏览器 standard 映射手柄。
+- `examples/p7/reference` 保存用户原始程序；只有 quickstart.md 与 airbot_keyboard_pose_estop.py 被用户明确确认验证过。新路径未经 P7 实机验收。
+- 本次离线验证使用工作目录里的临时模拟连接，不向仓库增加测试套件，也不自动执行实机动作。
