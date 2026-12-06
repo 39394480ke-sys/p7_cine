@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P7 手柄验证</title>
+<style>
+body{font:16px/1.6 system-ui,sans-serif;max-width:920px;margin:30px auto;padding:0 20px;background:#f4f6f9;color:#182334}
+section{background:white;border:1px solid #dce2eb;border-radius:12px;padding:20px;margin:16px 0}
+button,input{font:inherit;padding:9px 12px;margin:5px;border:1px solid #9ba9b9;border-radius:6px}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+#estop{background:#b92330;color:white}input[type=text]{width:min(430px,85%)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}.small{font-size:14px;color:#536276}
+</style>
+<h1>P7 手柄验证</h1>
+<p>基座坐标系 · 控制 SDK 末端 TCP · 七关节状态</p>
+<section>
+ <label>控制服务 <input id="address" type="text" value="ws://127.0.0.1:8007/p7/ws"></label>
+ <button id="connect">连接</button><button id="disconnect" disabled>断开</button>
+ <p id="pad">等待标准映射手柄。连接后按一下手柄按钮。</p>
+ <button id="arm" disabled>准备遥控</button><button id="disarm" disabled>结束遥控</button>
+ <button id="estop" disabled>软件急停（B / 空格）</button><button id="recover" disabled>恢复状态</button>
+ <p>松开 A、摇杆归中后点“准备遥控”；<b>按住 A</b> 才移动。松开 A 后减速停止。</p>
+ <label>速度倍率 <input id="speed" type="range" min="1" max="100" value="20"> <output id="speedText">20%</output></label>
+ <p class="small">左摇杆：基座 Y/Z；RT−LT：基座 X；右摇杆：绕 Y/Z；RB−LB：绕 X。方向沿用原项目的基座模式映射。X/Y 按钮暂不使用。</p>
+ <p class="small">超时或断开后需重新点“准备遥控”。软件急停后先“恢复状态”，再准备遥控；不会自动恢复旧目标。本页不是原项目完整摄影界面。</p>
+</section>
+<section><b id="state">未连接</b><p id="message"></p><pre id="readback"></pre></section>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let ws=null, seq=0, oldB=false, hadPad=false, actionBusy=false, lastState="DISCONNECTED";
+const controls=["arm","disarm","estop","recover","disconnect"];
+function connected(){return ws && ws.readyState===WebSocket.OPEN;}
+function note(s){$("message").textContent=s;}
+function action(name){
+ if(!connected())return;
+ if(actionBusy && name!=="estop"){note("上一项操作尚未结束");return;}
+ ws.send(JSON.stringify({action:name})); actionBusy=true;
+}
+function neutral(){return {seq:++seq,deadman:false,mode:"cartesian",frame:"base",target_pos:null,axes:[0,0,0,0,0,0],speed_scale:0};}
+function stopInput(){if(connected())ws.send(JSON.stringify(neutral()));}
+function leaveInput(){stopInput();if(connected())ws.close();}
+function radial(x,y){const n=Math.hypot(x,y);if(n<.1)return [0,0];const k=Math.min(1,(n-.1)/.9)/n;return [x*k,-y*k];}
+function trigger(v){return v<.1?0:(v-.1)/.9;}
+$("connect").onclick=()=>{
+ if(ws && ws.readyState<2)return;
+ try{ws=new WebSocket($("address").value);}catch(e){note(String(e));return;}
+ seq=0;oldB=false;actionBusy=false;
+ ws.onopen=()=>{controls.forEach(k=>$(k).disabled=false);$("connect").disabled=true;note("已连接。先确认手柄松开并归中。");stopInput();};
+ ws.onmessage=e=>{
+  const m=JSON.parse(e.data);
+  if(m.type==="status"){
+   lastState=m.p7_state;$("state").textContent=lastState+" · "+m.detail;
+   $("readback").textContent=JSON.stringify(m.snapshot,null,2);
+  }else{actionBusy=false;note(m.ok?"操作已接受":m.message);}
+ };
+ ws.onerror=()=>note("连接失败：检查地址、端口及服务终端。");
+ ws.onclose=()=>{controls.forEach(k=>$(k).disabled=true);$("connect").disabled=false;$("state").textContent="已断开；重新连接不会自动运动";actionBusy=false;};
+};
+$("disconnect").onclick=()=>{stopInput();ws?.close();};
+$("arm").onclick=()=>action("arm");
+$("disarm").onclick=()=>action("disarm");
+$("estop").onclick=()=>action("estop");
+$("recover").onclick=()=>action("recover");
+$("speed").oninput=()=>$("speedText").textContent=$("speed").value+"%";
+window.addEventListener("blur",leaveInput);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)leaveInput();});
+window.addEventListener("beforeunload",()=>{stopInput();ws?.close();});
+window.addEventListener("keydown",e=>{if(e.code==="Space" && e.target.tagName!=="INPUT"){e.preventDefault();action("estop");}});
+setInterval(()=>{
+ const pads=navigator.getGamepads?.()||[];
+ const p=Array.from(pads).find(x=>x && x.mapping==="standard");
+ $("pad").textContent=p?"手柄："+p.id:"等待标准映射手柄（Xbox / 兼容模式）";
+ if(hadPad && !p){leaveInput();note("手柄已断开；重新连接后需重新准备遥控");}
+ hadPad=!!p;
+ if(!connected())return;
+ let cmd=neutral();
+ if(p && !document.hidden && document.hasFocus()){
+  const ax=i=>p.axes[i]||0, btn=i=>p.buttons[i]?.value||0;
+  const b=btn(1)>.5;if(b&&!oldB)action("estop");oldB=b;
+  const [px,py]=radial(ax(0),ax(1)),[rx,ry]=radial(ax(2),ax(3));
+  const axes=[trigger(btn(7))-trigger(btn(6)),-px,py,(btn(5)>.5 ? .5 : 0)-(btn(4)>.5 ? .5 : 0),-ry,-rx];
+  // Send actual nonzero axes while A is up too: the server must verify neutral before arm.
+  cmd={...cmd,deadman:btn(0)>.5,axes,speed_scale:Number($("speed").value)/100};
+ }else{oldB=false;}
+ if(ws.bufferedAmount>16384){note("发送积压，断开遥控");ws.close();return;}
+ ws.send(JSON.stringify(cmd));
+},20);
+</script>
+</html>

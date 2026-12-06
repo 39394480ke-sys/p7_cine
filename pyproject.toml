@@ -48,6 +48,15 @@ pi = [
     "scipy==1.18.1",
 ]
 
+# P7-only validation service: does not install motorbridge, mink or MuJoCo.
+p7 = [
+    "arm-p7-sdk @ https://docs.discover-robotics.com/document/assets/airbot-p7/1.2.8/arm_p7_sdk-1.2.8-py3-none-any.whl#sha256=4fb7a1b988bb3e752b6e1f3bb5d15713d94281899a14beec6e9e5e79f373c40f",
+    "fastapi==0.162.2",
+    "uvicorn==0.54.0",
+    "websockets==17.4",
+    "scipy==1.18.1",
+]
+
 [tool.setuptools.packages.find]
 include = ["shared*", "computer*", "pi*"]
 

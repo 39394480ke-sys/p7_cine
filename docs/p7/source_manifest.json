@@ -1,0 +1,44 @@
+[
+  {
+    "file": "airbot_keyboard_pose_estop.py",
+    "original_sha256": "efb776e7efcce8a543e6e7cc0b1759db1f55b6bb1121e0883cc5794cc9a4c807",
+    "delivered_sha256": "efb776e7efcce8a543e6e7cc0b1759db1f55b6bb1121e0883cc5794cc9a4c807",
+    "encoding": "unchanged",
+    "user_verified": true
+  },
+  {
+    "file": "airbot_check_fsm.py",
+    "original_sha256": "c180bb30997e63b30df80f1e26e9fd83193e780b1db4ec2f56f5117a254d15a4",
+    "delivered_sha256": "c180bb30997e63b30df80f1e26e9fd83193e780b1db4ec2f56f5117a254d15a4",
+    "encoding": "unchanged",
+    "user_verified": false
+  },
+  {
+    "file": "airbot_fsm_recover.py",
+    "original_sha256": "d1397c1374a0d5315712f4ac1f44c958b2dff11c02be7fdc7d80096b5b93b791",
+    "delivered_sha256": "d1397c1374a0d5315712f4ac1f44c958b2dff11c02be7fdc7d80096b5b93b791",
+    "encoding": "unchanged",
+    "user_verified": false
+  },
+  {
+    "file": "airbot_estop_reset.py",
+    "original_sha256": "092ae57a4a6f6d8bd4c5dd105a91c4d3ed2a52783b5d84d43ff713834af7017b",
+    "delivered_sha256": "092ae57a4a6f6d8bd4c5dd105a91c4d3ed2a52783b5d84d43ff713834af7017b",
+    "encoding": "unchanged",
+    "user_verified": false
+  },
+  {
+    "file": "airbot_return_zero.py",
+    "original_sha256": "e9bf08d9db1507d9d9fc8503643db68fcc4a4f72798ef8507b50d567accb10d3",
+    "delivered_sha256": "e9bf08d9db1507d9d9fc8503643db68fcc4a4f72798ef8507b50d567accb10d3",
+    "encoding": "unchanged",
+    "user_verified": false
+  },
+  {
+    "file": "quickstart.md",
+    "original_sha256": "c044cce3a878c6bd156d1a209552a8af5366e7a49bebaa45d1b1f0cb4f2c4a79",
+    "delivered_sha256": "c044cce3a878c6bd156d1a209552a8af5366e7a49bebaa45d1b1f0cb4f2c4a79",
+    "encoding": "utf-8",
+    "user_verified": true
+  }
+]
